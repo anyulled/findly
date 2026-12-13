@@ -7,7 +7,7 @@ export type SettingsSection = "general" | "accounts" | "sources";
 export function useSettingsNavigation() {
   const params = useSearchParams();
   const [workspaceTab, setWorkspaceTab] = useState("Calendario");
-  const guard = useRef<(() => boolean) | null>(null);
+  const guardRef = useRef<(() => boolean) | null>(null);
   const section = params.get("settings");
   const legacyAccounts = params.get("tab") === "Cuentas";
   const activeSection: SettingsSection = legacyAccounts || section === "accounts"
@@ -15,7 +15,7 @@ export function useSettingsNavigation() {
   const tab = section || legacyAccounts ? "Ajustes" : workspaceTab;
 
   function navigate(next: string, settings?: SettingsSection, account?: string, network?: Network) {
-    if (guard.current && !guard.current()) return;
+    if (guardRef.current && !guardRef.current()) return;
     const url = new URL(window.location.href);
     for (const key of ["settings", "account", "network", "tab"]) url.searchParams.delete(key);
     if (settings) url.searchParams.set("settings", settings);
@@ -40,7 +40,7 @@ export function useSettingsNavigation() {
   }
 
   return { tab, setTab, reviewChannel, settings: {
-    activeSection, openSettings, guard, accountKey: params.get("account"), networkKey: params.get("network"),
+    activeSection, openSettings, guardRef, accountKey: params.get("account"), networkKey: params.get("network"),
   } };
 }
 
