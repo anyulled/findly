@@ -32,7 +32,7 @@ export function AccountSettings(props: AccountSettingsProps) {
 
 function Editor({ accountList, account, network, persistent, navigation, setAccountList, directory }:
   AccountSettingsProps & { account: Account; network: Network }) {
-  const { openSettings, guard } = navigation;
+  const { openSettings, guardRef } = navigation;
   const key = account.id ?? account.name;
   const savedOverride = account.networkPrompts?.[network] ?? null;
   const savedChannel = account.bufferChannels?.[network] ?? "";
@@ -54,16 +54,16 @@ function Editor({ accountList, account, network, persistent, navigation, setAcco
   const preview = previewAccountNetworkInstructions({ ...account, prompt: voice }, network, override);
 
   useEffect(() => {
-    guard.current = () => !busy && (!dirty || window.confirm("¿Descartar los cambios sin guardar?"));
+    guardRef.current = () => !busy && (!dirty || window.confirm("¿Descartar los cambios sin guardar?"));
     function warn(event: BeforeUnloadEvent) {
       if (dirty || busy) event.preventDefault();
     }
     window.addEventListener("beforeunload", warn);
     return () => {
-      guard.current = null;
+      guardRef.current = null;
       window.removeEventListener("beforeunload", warn);
     };
-  }, [guard, dirty, busy]);
+  }, [guardRef, dirty, busy]);
 
   useEffect(() => { if (error) errorBox.current?.focus(); }, [error]);
 
@@ -91,7 +91,7 @@ function Editor({ accountList, account, network, persistent, navigation, setAcco
     setBusy(true);
     const saved: string[] = [];
     function fail(message: string) {
-      setError(saved.length ? "Ya se guardó " + saved.join(" y ") + ". " + message : message);
+      setError(saved.length ? "Ya se guardRefó " + saved.join(" y ") + ". " + message : message);
     }
     try {
       if (changeVoice) {
