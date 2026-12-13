@@ -19,8 +19,6 @@ import {
   reconcileScheduledPost,
   regeneratePostAction,
   retryFailedPost,
-  saveBufferChannel,
-  updateAccountVoice,
   updatePostContent,
   updatePublishingMode,
   type SourceView,
@@ -29,12 +27,12 @@ import {
 import type {
   Account,
   EventItem,
-  Network,
   Post,
   Range,
   Status,
 } from "./workspace-types";
-import { defaultAccounts, matchesAccount } from "./workspace-types";
+import { useSettingsNavigation } from "./settings-navigation";
+import { defaultAccounts } from "./workspace-types";
 import {
   madridClock,
   makeDates,
@@ -60,7 +58,7 @@ function toPublishingStatus(kind: string): Status {
 }
 
 export function useWorkspace() {
-  const [tab, setTab] = useState("Calendario");
+  const { tab, setTab, settings, reviewChannel } = useSettingsNavigation();
   const [range, setRange] = useState<Range>("Quincena");
   const [anchor, setAnchor] = useState(() => new Date());
   const [expandedDay, setExpandedDay] = useState<string | null>(null);
@@ -504,44 +502,6 @@ export function useWorkspace() {
     }
   }
 
-  async function changeVoice(account: Account, prompt: string) {
-    setAccountList((all) => all.map((item) => (matchesAccount(item, account) ? { ...item, prompt } : item)));
-    if (persistent && account.id) {
-      try {
-        const result = await updateAccountVoice(account.id, prompt);
-        if (!result.success) {
-          notify(result.error, "error");
-        } else {
-          notify("Voz de la cuenta actualizada.", "success");
-        }
-      } catch (error) {
-        notify(sanitizeClientErrorMessage(error, "No se pudo guardar el tono."), "error");
-      }
-    }
-  }
-
-  async function changeBufferChannel(account: Account, network: Network, value: string) {
-    if (persistent && account.id) {
-      try {
-        const result = await saveBufferChannel(account.id, network, value);
-        if (!result.success) {
-          notify(result.error, "error");
-          return;
-        }
-        notify("Canal de Buffer guardado.", "success");
-      } catch (error) {
-        notify(sanitizeClientErrorMessage(error, "No se pudo guardar el canal de Buffer."), "error");
-      }
-    }
-    setAccountList((all) =>
-      all.map((item) =>
-        matchesAccount(item, account)
-          ? { ...item, bufferChannels: { ...item.bufferChannels, [network]: value.trim() } }
-          : item,
-      ),
-    );
-  }
-
   async function retryPost(post: Post) {
     try {
       const outcome = await retryFailedPost(post.id);
@@ -776,8 +736,8 @@ export function useWorkspace() {
     retryDrafts,
     refreshWorkspaceAfterSync,
     changeMode,
-    changeVoice,
-    changeBufferChannel,
+    settings,
+    reviewChannel,
     retryPost,
     confirmReconciledPost,
     confirmPostAbsent,

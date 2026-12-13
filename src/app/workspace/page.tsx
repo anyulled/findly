@@ -8,7 +8,6 @@ import { WorkspaceTopbar } from "./components/workspace-topbar";
 import { CalendarView } from "./components/calendar-view";
 import { ReviewList } from "./components/review-list";
 import { EventList } from "./components/event-list";
-import { AccountSettings } from "./components/account-settings";
 import { SettingsView } from "./components/settings-view";
 import { StatsView } from "./components/stats-view";
 import { PostDetailModal } from "./components/post-detail-modal";
@@ -80,6 +79,7 @@ function Dashboard() {
           {ws.tab === "Revisiones" && (
             <WorkspaceErrorBoundary fallbackTitle="Error al cargar las revisiones">
               <ReviewList
+                onReviewChannel={ws.reviewChannel}
                 posts={ws.posts}
                 events={ws.events}
                 accountList={ws.accountList}
@@ -123,23 +123,6 @@ function Dashboard() {
             </WorkspaceErrorBoundary>
           )}
 
-          {ws.tab === "Cuentas" && (
-            <WorkspaceErrorBoundary fallbackTitle="Error al cargar la configuración de cuentas">
-              <AccountSettings
-                accountList={ws.accountList}
-                setAccountList={ws.setAccountList}
-                posts={ws.posts}
-                persistent={ws.persistent}
-                onChangeVoice={(account, prompt) => {
-                  void ws.changeVoice(account, prompt);
-                }}
-                onChangeBufferChannel={(account, network, channelId) => {
-                  void ws.changeBufferChannel(account, network, channelId);
-                }}
-              />
-            </WorkspaceErrorBoundary>
-          )}
-
           {ws.tab === "Estadísticas" && (
             <WorkspaceErrorBoundary fallbackTitle="Error al cargar las estadísticas">
               <StatsView posts={ws.posts} />
@@ -149,6 +132,9 @@ function Dashboard() {
           {ws.tab === "Ajustes" && (
             <WorkspaceErrorBoundary fallbackTitle="Error al cargar los ajustes">
               <SettingsView
+                navigation={ws.settings}
+                setAccountList={ws.setAccountList}
+                syncing={ws.syncingWorkspace}
                 mode={ws.mode}
                 persistent={ws.persistent}
                 bufferApiKeyConfigured={ws.bufferApiKeyConfigured}
@@ -168,6 +154,7 @@ function Dashboard() {
       {ws.selected && (
         <PostDetailModal
           selected={ws.selected}
+          onReviewChannel={(post) => { ws.setSelected(null); ws.reviewChannel(post); }}
           deletingDraft={ws.deletingDraft}
           draftDeleteError={ws.draftDeleteError}
           onRemoveDraft={(post) => { void ws.removeDraft(post); }}

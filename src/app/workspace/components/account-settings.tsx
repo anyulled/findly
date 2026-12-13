@@ -1,137 +1,196 @@
 import Image from "next/image";
-import styles from "../../page.module.css";
-import type { Account, Network, Post } from "../workspace-types";
-import { matchesAccount } from "../workspace-types";
-import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { useEffect, useRef, useState } from "react";
+import { RefreshCw, Sparkles } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { NetworkIcon } from "@/components/ui/network-icon";
-import { Database, Sparkles } from "lucide-react";
+import { previewAccountNetworkInstructions } from "@/lib/post-generation-prompt";
+import { saveAccountNetworkPrompt, saveBufferChannel, updateAccountVoice } from "../../workspace-actions";
+import type { Account, Network } from "../workspace-types";
+import { matchesAccount } from "../workspace-types";
+import type { SettingsNavigation } from "../settings-navigation";
+import type { Directory } from "./use-channel-directory";
+import css from "./accounts.module.css";
 
-interface AccountSettingsProps {
+export interface AccountSettingsProps {
   accountList: Account[];
   setAccountList: React.Dispatch<React.SetStateAction<Account[]>>;
-  posts: Post[];
+  navigation: SettingsNavigation;
   persistent: boolean;
-  onChangeVoice: (account: Account, prompt: string) => void;
-  onChangeBufferChannel: (account: Account, network: Network, channelId: string) => void;
+  directory: Directory;
 }
 
-export function AccountSettings({
-  accountList,
-  setAccountList,
-  posts,
-  persistent,
-  onChangeVoice,
-  onChangeBufferChannel,
-}: AccountSettingsProps) {
+export function AccountSettings(props: AccountSettingsProps) {
+  const { accountList, navigation } = props;
+  const account = accountList.find(a => (a.id ?? a.name) === navigation.accountKey || a.name === navigation.accountKey)
+    ?? (navigation.accountKey ? undefined : accountList[0]);
+  const network = account?.networks.find(n => n === navigation.networkKey) ?? account?.networks[0];
+  if (!account || !network) return (
+    <p role="alert">La cuenta no está disponible. <Button variant="link" onClick={() => navigation.openSettings("accounts")}>Ver cuentas</Button></p>
+  );
+  return <Editor key={JSON.stringify([account.id ?? account.name, network])} {...props} account={account} network={network} />;
+}
+
+function Editor({ accountList, account, network, persistent, navigation, setAccountList, directory }:
+  AccountSettingsProps & { account: Account; network: Network }) {
+  const { openSettings, guard } = navigation;
+  const key = account.id ?? account.name;
+  const savedOverride = account.networkPrompts?.[network] ?? null;
+  const savedChannel = account.bufferChannels?.[network] ?? "";
+  const [voice, setVoice] = useState(account.prompt);
+  const [custom, setCustom] = useState(savedOverride !== null);
+  const [prompt, setPrompt] = useState(savedOverride ?? account.prompt);
+  const [choice, setChoice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const errorBox = useRef<HTMLParagraphElement>(null);
+  const override = custom ? prompt.trim() : null;
+  const changeVoice = voice.trim() !== account.prompt;
+  const changePrompt = override !== savedOverride;
+  const changeChannel = choice !== null && choice !== savedChannel;
+  const dirty = changeVoice || changePrompt || changeChannel;
+  const { data, error: directoryError } = directory.lookup(account);
+  const destination = data?.destinations[network];
+  const preview = previewAccountNetworkInstructions({ ...account, prompt: voice }, network, override);
+
+  useEffect(() => {
+    guard.current = () => !busy && (!dirty || window.confirm("¿Descartar los cambios sin guardar?"));
+    function warn(event: BeforeUnloadEvent) {
+      if (dirty || busy) event.preventDefault();
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      guard.current = null;
+      window.removeEventListener("beforeunload", warn);
+    };
+  }, [guard, dirty, busy]);
+
+  useEffect(() => { if (error) errorBox.current?.focus(); }, [error]);
+
+  function patch(changes: Partial<Account>) {
+    setAccountList(all => all.map(item => matchesAccount(item, account) ? { ...item, ...changes } : item));
+  }
+
+  function reset() {
+    setVoice(account.prompt);
+    setCustom(savedOverride !== null);
+    setPrompt(savedOverride ?? account.prompt);
+    setChoice(null);
+    setError("");
+    setNotice("");
+  }
+
+  async function save() {
+    if (busy || !dirty) return;
+    setError("");
+    setNotice("");
+    if (custom && !override) return setError("Escribe instrucciones o elige la voz de la cuenta.");
+    const id = account.id;
+    if (persistent && !id) return setError("Vuelve a cargar la cuenta antes de guardar.");
+    setBusy(true);
+    const saved: string[] = [];
+    function fail(message: string) {
+      setError(saved.length ? "Ya se guardó " + saved.join(" y ") + ". " + message : message);
+    }
+    try {
+      if (changeVoice) {
+        if (persistent && id) {
+          const result = await updateAccountVoice(id, voice.trim());
+          if (!result.success) return fail(result.error);
+        }
+        patch({ prompt: voice.trim() });
+        saved.push("la voz");
+      }
+      if (changePrompt) {
+        if (persistent && id) {
+          const result = await saveAccountNetworkPrompt(id, network, override);
+          if (!result.success) return fail(result.error);
+        }
+        const networkPrompts = { ...account.networkPrompts };
+        if (override) networkPrompts[network] = override;
+        else delete networkPrompts[network];
+        patch({ networkPrompts });
+        saved.push("el prompt");
+      }
+      if (changeChannel && id && persistent) {
+        const result = await saveBufferChannel(id, network, choice);
+        directory.refresh();
+        if (!result.success) return fail(result.error);
+        patch({ bufferChannels: { ...account.bufferChannels, [network]: choice } });
+        setChoice(null);
+      }
+      setNotice(persistent ? "Cambios guardados." : "Cambios guardados en este navegador.");
+    } catch {
+      fail("No se pudo confirmar el último cambio. Comprueba la conexión y vuelve a cargar la página.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <>
-      <div className={styles.pageHeading}>
-        <div>
-          <div className={styles.eyebrow}>CANALES Y VOZ DE MARCA</div>
-          <h1>Tus cuentas</h1>
-          <p>Cada cuenta tiene una voz propia para tus publicaciones.</p>
+    <section className={css.editor} aria-label="Configuración de cuenta">
+      <div className={css.header}>
+        <Image src={account.logo} alt="" width={42} height={42} />
+        <label>Cuenta
+          <select value={key} disabled={busy} onChange={event => openSettings("accounts", event.target.value)}>
+            {accountList.map(item => <option key={item.id ?? item.name} value={item.id ?? item.name}>{item.name}</option>)}
+          </select>
+        </label>
+        <span><Sparkles size={15} aria-hidden /> {account.styleExampleCount} ejemplos aprobados</span>
+      </div>
+      <fieldset disabled={busy} onChange={() => { setNotice(""); setError(""); }}>
+        <label>Voz predeterminada de la cuenta
+          <textarea rows={2} value={voice} onChange={event => setVoice(event.target.value)} />
+        </label>
+        <div className={css.networks} role="group" aria-label="Red social">
+          {account.networks.map(item => {
+            const status = data?.destinations[item]?.status;
+            return <button key={item} type="button" aria-pressed={network === item}
+              onClick={() => { if (item !== network) openSettings("accounts", key, item); }}>
+              <b><NetworkIcon network={item} size={16} /> {item}</b>
+              <small>{account.networkPrompts?.[item] ? "Personalizado" : "Heredado"}</small>
+              <small>{!persistent ? "Demo" : status === "resolved" ? "Conectado" : directoryError || status ? "Revisar canal" : "Consultando…"}</small>
+            </button>;
+          })}
         </div>
-      </div>
-      <div className={styles.accountsGrid}>
-        {accountList.map((account) => (
-          <Card className={styles.accountCard} key={account.id ?? account.name}>
-            <div className={styles.accountTop}>
-              <Image
-                className={styles.accountLogo}
-                src={account.logo}
-                alt={`Logo de ${account.name}`}
-                width={38}
-                height={38}
-              />
-              <div>
-                <b>{account.name}</b>
-                <small>{account.kind}</small>
-              </div>
-              <Badge variant={persistent ? "success" : "secondary"} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                <Database size={11} aria-hidden="true" />
-                {persistent ? "Supabase" : "Demo"}
-              </Badge>
-            </div>
-            <div style={{ marginTop: "10px", marginBottom: "8px" }}>
-              <Badge variant={account.bufferApiKeyConfigured ? "outline" : "warning"}>
-                {account.bufferApiKeyConfigured
-                  ? "API key configurada"
-                  : `Falta ${account.bufferApiKeyEnv}`}
-              </Badge>
-            </div>
-            <div className={styles.accountNetworks}>
-              {account.networks.map((network) => (
-                <Badge variant="outline" key={network} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                  <NetworkIcon network={network} size={13} />
-                  {network}
-                </Badge>
-              ))}
-            </div>
-            <div className={styles.bufferChannels}>
-              <h4>CANALES DE BUFFER</h4>
-              <p>Findly detecta el canal conectado en Buffer. Indica un ID solo si necesitas elegir entre varios canales de la misma red.</p>
-              {account.networks.map((network) => (
-                <label key={network}>
-                  <span>{network}</span>
-                  <input
-                    aria-label={`ID de canal de Buffer ${network} para ${account.name}`}
-                    value={account.bufferChannels?.[network] ?? ""}
-                    disabled={!persistent}
-                    onChange={(event) =>
-                      setAccountList((all) =>
-                        all.map((item) =>
-                          matchesAccount(item, account)
-                            ? {
-                                ...item,
-                                bufferChannels: {
-                                  ...item.bufferChannels,
-                                  [network]: event.target.value,
-                                },
-                              }
-                            : item,
-                        ),
-                      )
-                    }
-                    onBlur={(event) => {
-                      onChangeBufferChannel(account, network, event.currentTarget.value);
-                    }}
-                    placeholder="Detección automática"
-                  />
-                </label>
-              ))}
-            </div>
-            <label>
-              VOZ Y TONO
-              <textarea
-                value={account.prompt}
-                onChange={(e) =>
-                  setAccountList((all) =>
-                    all.map((item) =>
-                      matchesAccount(item, account) ? { ...item, prompt: e.target.value } : item,
-                    ),
-                  )
-                }
-                onBlur={(e) => {
-                  onChangeVoice(account, e.currentTarget.value);
-                }}
-                rows={3}
-              />
-            </label>
-            <div className={styles.exampleBox}>
-              <Sparkles size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
-              <div>
-                <b>
-                  {account.styleExampleCount ??
-                    posts.filter((p) => p.account === account.name && p.status === "approved").length}{" "}
-                  ejemplos aprobados
-                </b>
-                <small>Las publicaciones aprobadas ayudan a mantener tu estilo.</small>
-              </div>
-            </div>
-          </Card>
-        ))}
-      </div>
-    </>
+        <div className={css.channel}>
+          <div className={css.row}>
+            <h3>Canal de Buffer</h3>
+            {persistent && <Button variant="outline" size="sm" onClick={directory.refresh}><RefreshCw size={14} /> Actualizar canales</Button>}
+          </div>
+          <p role="status">{directoryError ?? destination?.message ?? (destination?.channel
+            ? [destination.channel.organizationName, destination.channel.name, destination.channel.type].join(" · ")
+            : "Consultando canales…")}</p>
+          {destination && <label>Destino de {network}
+            <select value={choice ?? (destination.status === "resolved" ? savedChannel : "")}
+              onChange={event => setChoice(event.target.value)}>
+              <option value="" disabled={Boolean(savedChannel)}>{savedChannel ? "Selecciona un canal verificado" : "Detección automática"}</option>
+              {destination.candidates.map(item => <option key={item.id} value={item.id} disabled={item.isDisconnected}>
+                {item.organizationName} · {item.name} ({item.type})
+              </option>)}
+            </select>
+          </label>}
+        </div>
+        <h3>Instrucciones para {network}</h3>
+        <div className={css.row}>
+          <label><input type="radio" name="voice" checked={!custom} onChange={() => setCustom(false)} /> Usar voz de la cuenta</label>
+          <label><input type="radio" name="voice" checked={custom} onChange={() => setCustom(true)} /> Personalizar</label>
+        </div>
+        {custom && <label>Prompt de sistema para {network}
+          <textarea rows={5} value={prompt} onChange={event => setPrompt(event.target.value)} />
+        </label>}
+        <details>
+          <summary>Ver instrucciones efectivas</summary>
+          <p>Ejemplo de recordatorio en español. La vista previa no utiliza créditos de IA.</p>
+          <pre>{preview.system}</pre>
+        </details>
+        {error && <p tabIndex={-1} ref={errorBox} role="alert">{error}</p>}
+        {notice && <p role="status">{notice}</p>}
+        <div className={css.actions}>
+          <Button variant="ghost" disabled={!dirty} onClick={reset}>Cancelar</Button>
+          <Button disabled={!dirty} onClick={() => void save()}>{busy ? "Guardando…" : "Guardar cambios"}</Button>
+        </div>
+      </fieldset>
+    </section>
   );
 }

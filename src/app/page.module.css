@@ -309,3 +309,17 @@
   }
 }
 
+
+.mobileNav {display: none;}
+@media (max-width: 740px) {
+  .sidebar .mobileNav {
+    display: block;
+    margin-left: auto;
+    max-width: 50%;
+    padding: 8px;
+    color: var(--text-primary);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+  }
+}
