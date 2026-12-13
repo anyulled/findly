@@ -1,4 +1,4 @@
-import type { EventView, PostView } from "../workspace-actions";
+import type { AccountView, EventView, PostView } from "../workspace-actions";
 
 export type Range = "Quincena" | "Semana" | "Mes";
 export type Status =
@@ -15,21 +15,7 @@ export type Network = "LinkedIn" | "X" | "Bluesky";
 export type EventItem = EventView;
 export type Post = PostView;
 
-export type Account = {
-  id?: string;
-  enabled?: boolean;
-  name: string;
-  kind: string;
-  initials: string;
-  color: string;
-  logo: string;
-  bufferApiKeyEnv: string;
-  bufferApiKeyConfigured: boolean;
-  prompt: string;
-  networks: Network[];
-  bufferChannels: Partial<Record<Network, string>>;
-  styleExampleCount: number;
-};
+export type Account = AccountView;
 
 export const statusLabels: Record<Status, string> = {
   review: "Pendiente de revisión",

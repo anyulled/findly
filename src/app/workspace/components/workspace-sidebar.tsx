@@ -6,7 +6,6 @@ import {
   CalendarDays,
   FileCheck2,
   CalendarCheck,
-  Users,
   BarChart3,
   Settings,
   Sparkles,
@@ -27,7 +26,6 @@ const SIDEBAR_ITEMS = [
   { name: "Calendario", icon: CalendarDays },
   { name: "Revisiones", icon: FileCheck2 },
   { name: "Eventos", icon: CalendarCheck },
-  { name: "Cuentas", icon: Users },
   { name: "Estadísticas", icon: BarChart3 },
   { name: "Ajustes", icon: Settings },
 ] as const;
@@ -47,18 +45,21 @@ export function WorkspaceSidebar({
           findly<span className={styles.brandDot}>.</span>
         </span>
       </div>
+      <select aria-label="Navegación" className={styles.mobileNav} value={tab} onChange={event => setTab(event.target.value)}>
+        {SIDEBAR_ITEMS.map(({ name }) => <option key={name}>{name}</option>)}
+      </select>
       <div className={styles.workspace}>
         <div className={styles.workspaceIcon}>
           <Sparkles size={16} aria-hidden="true" />
         </div>
         <div>
           <b>Mi espacio</b>
-          <small>3 cuentas conectadas</small>
+          <small>Cuentas y publicaciones</small>
         </div>
         <ChevronDown size={14} className={styles.chevron} aria-hidden="true" />
       </div>
       <p className={styles.navLabel}>ESPACIO DE TRABAJO</p>
-      <nav>
+      <nav aria-label="Espacio de trabajo">
         {SIDEBAR_ITEMS.map(({ name: item, icon: Icon }) => (
           <Button
             key={item}

@@ -29,6 +29,7 @@ interface ReviewListProps {
   onApprovePost: (post: Post) => Promise<void>;
   onRetryPost: (post: Post) => Promise<void>;
   onRemoveDraft: (post: Post) => Promise<void>;
+  onReviewChannel: (post: Post) => void;
   setTab: (tab: string) => void;
 }
 
@@ -42,6 +43,7 @@ export function ReviewList({
   onRetryPost,
   onRemoveDraft,
   setTab,
+  onReviewChannel,
 }: ReviewListProps) {
   const [filter, setFilter] = useState<ReviewFilter>("all");
   const [processingPostIds, setProcessingPostIds] = useState<Set<string>>(() => new Set());
@@ -323,6 +325,9 @@ export function ReviewList({
                           <div className={styles.reviewPostError} role="alert">
                             <strong>Error de Buffer: </strong>
                             {post.lastError}
+                            <Button variant="link" size="sm" onClick={() => onReviewChannel(post)}>
+                              Revisar canal
+                            </Button>
                           </div>
                         )}
 

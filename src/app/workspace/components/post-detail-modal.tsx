@@ -41,6 +41,7 @@ interface PostDetailModalProps {
   setAbsenceConfirmed: (val: boolean) => void;
   persistent: boolean;
   onSavePostChanges: (post: Post, next: Partial<Post>) => void;
+  onReviewChannel: (post: Post) => void;
   onRetryPost: (post: Post) => void;
   onConfirmReconciledPost: (post: Post) => void;
   onConfirmPostAbsent: (post: Post) => void;
@@ -64,6 +65,7 @@ export function PostDetailModal({
   persistent,
   onSavePostChanges,
   onRetryPost,
+  onReviewChannel,
   onConfirmReconciledPost,
   onConfirmPostAbsent,
   onRegenerateAi,
@@ -269,6 +271,11 @@ export function PostDetailModal({
               <Check size={15} aria-hidden="true" style={{ marginRight: 6 }} />
               {persistent ? "Aprobar, programar y guardar ejemplo" : "Aprobar y guardar ejemplo"}
             </Button>
+          )}
+          {selected.status === "failed" && (
+            <Button variant="outline" onClick={() => {
+              if (editing === selected.text || window.confirm("¿Descartar los cambios del texto y revisar el canal?")) onReviewChannel(selected);
+            }}>Revisar canal</Button>
           )}
           {selected.status === "failed" && (
             <Button

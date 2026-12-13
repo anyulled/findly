@@ -7,13 +7,13 @@ test.beforeEach(async ({ page }) => {
 
 test("aligns sidebar navigation icons and labels in a vertical column", async ({ page }) => {
   const navItems = page.locator("aside nav button");
-  await expect(navItems).toHaveCount(6);
+  await expect(navItems).toHaveCount(5);
 
   const icons = page.locator("aside nav button span:first-child");
   const firstBox = await icons.first().boundingBox();
   expect(firstBox).not.toBeNull();
 
-  for (let i = 1; i < 6; i++) {
+  for (let i = 1; i < 5; i++) {
     const box = await icons.nth(i).boundingBox();
     expect(box).not.toBeNull();
     expect(Math.abs((box?.x ?? 0) - (firstBox?.x ?? 0))).toBeLessThanOrEqual(1);
@@ -22,8 +22,8 @@ test("aligns sidebar navigation icons and labels in a vertical column", async ({
 
 test("switches between settings tabs using shadcn accessible tabs component", async ({ page }) => {
   await page.getByRole("button", { name: "Ajustes" }).click();
-  const generalTab = page.getByRole("tab", { name: "Preferencias generales" });
-  const sourcesTab = page.getByRole("tab", { name: "Fuentes de eventos y publicaciones" });
+  const generalTab = page.getByRole("tab", { name: "Publicación" });
+  const sourcesTab = page.getByRole("tab", { name: "Fuentes" });
 
   await expect(generalTab).toBeVisible();
   await expect(sourcesTab).toBeVisible();
@@ -44,7 +44,7 @@ test("switches between settings tabs using shadcn accessible tabs component", as
 
 test("offers X for the Software Crafters Barcelona source account", async ({ page }) => {
   await page.getByRole("button", { name: "Ajustes" }).click();
-  await page.getByRole("tab", { name: "Fuentes de eventos y publicaciones" }).click();
+  await page.getByRole("tab", { name: "Fuentes" }).click();
   await page.getByRole("checkbox", { name: "Software Crafters Barcelona" }).check();
   await expect(page.getByRole("checkbox", { name: "X", exact: true })).toBeChecked();
 });
@@ -160,10 +160,12 @@ test("creates an event, prepares only timely reminders, and saves approval as a 
   await expect(page.getByText("Origen de generación desconocido para esta publicación.")).toBeVisible();
   await page.getByRole("button", { name: /Aprobar y guardar ejemplo/ }).click();
 
-  await page.getByRole("button", { name: "Cuentas" }).click();
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  await page.getByRole("tab", { name: "Cuentas y redes" }).click();
   await expect(page.getByText("1 ejemplos aprobados").first()).toBeVisible();
   await page.reload();
-  await page.getByRole("button", { name: "Cuentas" }).click();
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  await page.getByRole("tab", { name: "Cuentas y redes" }).click();
   await expect(page.getByText("1 ejemplos aprobados").first()).toBeVisible();
 });
 
@@ -263,7 +265,7 @@ test("extracts event details from a pasted URL and lets the owner review the res
 
 test("stores a Luma iCal source linked to multiple accounts", async ({ page }) => {
   await page.getByRole("button", { name: "Ajustes" }).click();
-  await page.getByRole("tab", { name: "Fuentes de eventos y publicaciones" }).click();
+  await page.getByRole("tab", { name: "Fuentes" }).click();
   await page.getByLabel("Nombre de la fuente").fill("BarcelonaJS Luma");
   await page.getByLabel("URL de suscripción iCal").fill("https://calendar.example.com/barcelonajs.ics");
   await page.getByRole("checkbox", { name: "Personal" }).check();
@@ -286,7 +288,7 @@ test("stores a Luma iCal source linked to multiple accounts", async ({ page }) =
   await expect(source.getByRole("checkbox", { name: "Activa" })).not.toBeChecked();
   await page.reload();
   await page.getByRole("button", { name: "Ajustes" }).click();
-  await page.getByRole("tab", { name: "Fuentes de eventos y publicaciones" }).click();
+  await page.getByRole("tab", { name: "Fuentes" }).click();
   const restored = page.getByRole("article").filter({ hasText: "BarcelonaJS Luma" });
   await expect(restored.getByRole("checkbox", { name: "Activa" })).not.toBeChecked();
   page.once("dialog", (dialog) => {
@@ -430,7 +432,7 @@ test("retires a source with imported events instead of deleting it", async ({ pa
   })), today);
   await page.reload();
   await page.getByRole("button", { name: "Ajustes" }).click();
-  await page.getByRole("tab", { name: "Fuentes de eventos y publicaciones" }).click();
+  await page.getByRole("tab", { name: "Fuentes" }).click();
   const imported = page.getByRole("article").filter({ hasText: "Fuente importada" });
   const empty = page.getByRole("article").filter({ hasText: "Fuente vacía" });
   await expect(imported.getByRole("button", { name: "Eliminar" })).toHaveCount(0);
@@ -695,7 +697,7 @@ test("views planned publications list, edits/reschedules and deletes a post, and
 
 test("opens Substack publications dialog with dark mode contrast and allows generating posts", async ({ page }) => {
   await page.getByRole("button", { name: "Ajustes" }).click();
-  await page.getByRole("tab", { name: "Fuentes de eventos y publicaciones" }).click();
+  await page.getByRole("tab", { name: "Fuentes" }).click();
 
   // Create Substack source
   await page.getByLabel("Tipo de fuente").selectOption("substack");

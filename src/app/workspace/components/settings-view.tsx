@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { AccountSettings, type AccountSettingsProps } from "./account-settings";
+import { useChannelDirectory } from "./use-channel-directory";
+import css from "./accounts.module.css";
 import styles from "../../page.module.css";
 import { SourceSettings } from "../../source-settings";
 import type { SourceView } from "../../workspace-actions";
@@ -6,7 +8,8 @@ import type { Account } from "../workspace-types";
 import { Clock, CheckSquare, Zap, Plug } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 
-interface SettingsViewProps {
+interface SettingsViewProps extends Pick<AccountSettingsProps, "navigation" | "setAccountList"> {
+  syncing: boolean;
   mode: "review" | "automatic";
   persistent: boolean;
   bufferApiKeyConfigured: boolean;
@@ -26,8 +29,15 @@ export function SettingsView({
   onChangeMode,
   onSourcesChange,
   onSyncComplete,
+  syncing,
+  navigation,
+  setAccountList,
 }: SettingsViewProps) {
-  const [activeTab, setActiveTab] = useState<"general" | "sources">("general");
+  const { activeSection, openSettings } = navigation;
+  const directory = useChannelDirectory(accountList, persistent && !syncing && activeSection !== "sources");
+  const targets = accountList.filter(account => account.enabled !== false).flatMap(account =>
+    account.networks.map(network => ({ account, network, status: directory.lookup(account) })));
+  const unresolved = targets.filter(({ network, status }) => status.data?.destinations[network]?.status !== "resolved");
 
   const services = [
     [
@@ -67,12 +77,15 @@ export function SettingsView({
       </div>
 
       <Tabs
-        value={activeTab}
-        onValueChange={(val) => setActiveTab(val as "general" | "sources")}
+        value={activeSection}
+        onValueChange={val => {
+          if (val === "general" || val === "accounts" || val === "sources") openSettings(val);
+        }}
       >
-        <TabsList style={{ margin: "16px 0 24px 0" }}>
-          <TabsTrigger value="general">Preferencias generales</TabsTrigger>
-          <TabsTrigger value="sources">Fuentes de eventos y publicaciones</TabsTrigger>
+        <TabsList className={css.settingsTabs} style={{ margin: "16px 0 24px 0" }}>
+          <TabsTrigger value="general">Publicación</TabsTrigger>
+          <TabsTrigger value="accounts">Cuentas y redes</TabsTrigger>
+          <TabsTrigger value="sources">Fuentes</TabsTrigger>
         </TabsList>
 
         <TabsContent value="general">
@@ -122,10 +135,23 @@ export function SettingsView({
               {mode === "automatic" && (
                 <div className={styles.warning}>
                   {persistent
-                    ? "Los borradores nuevos se envían a Buffer al generarse. Si falta la clave o el ID del canal, quedarán marcados como fallidos; los resultados inciertos no se reintentan automáticamente."
+                    ? "Los borradores nuevos se envían a Buffer al generarse. Si falta la clave o un canal verificado, quedarán marcados como fallidos; los resultados inciertos no se reintentan automáticamente."
                     : "La demo no publica en redes; la opción automática solo se guarda en este navegador."}
                 </div>
               )}
+            </section>
+            <section className={css.readiness}>
+              <h3>Destinos de publicación</h3>
+              {!persistent ? <p>En la demo puedes configurar la voz de cada red sin publicar en Buffer.</p>
+                : syncing ? <p>Actualizando cuentas…</p> : <>
+                  <p>{targets.length - unresolved.length} de {targets.length} destinos verificados</p>
+                  {unresolved.map(({ account, network, status }) => (
+                    <button key={(account.id ?? account.name) + network} onClick={() => openSettings("accounts", account.id ?? account.name, network)}>
+                      {account.name} · {network} — {status.error ?? status.data?.destinations[network]?.message ?? "Consultando…"}
+                    </button>
+                  ))}
+                </>}
+              <button onClick={() => openSettings("accounts")}>Configurar cuentas y redes →</button>
             </section>
             <section className={styles.settingsCard}>
               <div className={styles.settingsTitle}>
@@ -155,6 +181,12 @@ export function SettingsView({
               </div>
             </section>
           </div>
+        </TabsContent>
+
+        <TabsContent value="accounts">
+          {syncing ? <p role="status">Actualizando cuentas…</p> : (
+            <AccountSettings {...{ accountList, setAccountList, persistent, navigation, directory }} />
+          )}
         </TabsContent>
 
         <TabsContent value="sources">
