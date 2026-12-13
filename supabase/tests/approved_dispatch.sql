@@ -60,6 +60,46 @@ $$;
 reset role;
 select set_config('request.jwt.claim.sub', '11111111-1111-4111-8111-111111111111', true);
 set local role authenticated;
+-- Prove that only the matching dispatch path and claim can record a target.
+savepoint target_test;
+do $$
+declare
+  owner_key constant uuid := '11111111-1111-4111-8111-111111111111';
+  post_key constant uuid := '50000000-0000-4000-8000-000000000001';
+  attempt uuid;
+begin
+  if exists (select 1 from public.claim_post_for_buffer_dispatch(post_key, owner_key, true))
+     or exists (select 1 from public.claim_post_for_buffer_dispatch('50000000-0000-4000-8000-000000000004', owner_key, true)) then
+    raise exception 'Retry claimed a non-failed post';
+  end if;
+  update public.posts set status = 'failed' where id = post_key;
+  if exists (select 1 from public.claim_post_for_buffer_dispatch(post_key, owner_key, false)) then
+    raise exception 'Worker retried a failed post';
+  end if;
+  select attempt_id into strict attempt from public.claim_post_for_buffer_dispatch(post_key, owner_key, true);
+  if exists (select 1 from public.claim_post_for_buffer_dispatch(post_key, owner_key, true)) then
+    raise exception 'Duplicate claim';
+  end if;
+  begin
+    perform public.record_buffer_dispatch_target(post_key, owner_key, gen_random_uuid(), 'wrong', 'org', now());
+    raise exception 'Stale attempt wrote a target';
+  exception when raise_exception then
+    if sqlerrm <> 'Post is not held by this scheduling attempt' then raise; end if;
+  end;
+  begin
+    perform public.record_buffer_dispatch_target(post_key, gen_random_uuid(), attempt, 'wrong', 'org', now());
+    raise exception 'Wrong owner wrote a target';
+  exception when raise_exception then
+    if sqlerrm <> 'Post is not held by this scheduling attempt' then raise; end if;
+  end;
+  perform public.record_buffer_dispatch_target(post_key, owner_key, attempt, 'target', 'org', now());
+  if not exists (select 1 from public.posts where id = post_key and scheduling_buffer_channel_id = 'target'
+                 and scheduling_buffer_organization_id = 'org' and scheduling_buffer_started_at is not null) then
+    raise exception 'Missing dispatch target';
+  end if;
+end;
+$$;
+rollback to target_test;
 do $$
 begin
   -- Simulate a removal after the approved list was read but before claiming.

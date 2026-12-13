@@ -56,3 +56,5 @@ npm run test:e2e
 ```
 
 Los tests unitarios usan fixtures y `fetch` simulado; los E2E usan el modo demo local. Ninguno verifica integraciones reales con Supabase, Groq, Buffer, Luma ni Meetup. CI ejecuta lint, tests unitarios, build, cobertura de lógica, migraciones contra Postgres local y Playwright. Después de fusionar cambios de migración a `main`, GitHub Actions aplica las migraciones pendientes si las credenciales de despliegue están configuradas. La protección de `main` debe exigir `Coverage (80%)`, `Database migrations`, `Documentation and Sync` y `E2E (Playwright)`.
+
+Para desplegar los cambios de canales y voz por red, aplica primero las [migraciones de ajustes](docs/database-migrations.md#settings-rollout). Son compatibles con la aplicación anterior.

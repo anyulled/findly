@@ -28,3 +28,9 @@ Configure these GitHub values to enable deployment:
 Without all three values, the workflow emits a warning and skips the remote link and push. PR checks continue to validate migrations against local Postgres without hosted credentials. Never add these credentials to the repository or expose them in browser variables.
 
 Use migration files as the only way to change the hosted schema. Do not edit production tables or functions in the dashboard, since that bypasses migration history and causes future pushes to fail with a sync error.
+
+## Settings rollout
+
+Apply `202612130002` and `202612130003` before deploying the new publishing and prompt readers. The first retains existing channel IDs, adds nullable identity and attempt details, and separates approved-worker claims from explicit retries. The second stores optional account/network instructions under owner RLS. No backfill is required. The previous application can run with these changes in place. Roll back application code first and keep the data.
+
+The transactional tests in `approved_dispatch.sql` and `account_network_prompts.sql` check dispatch ownership, attempt fencing, inherited defaults, supported networks and isolation between owners. They do not contact Buffer.
