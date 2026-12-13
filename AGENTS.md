@@ -10,10 +10,10 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ## Required pre-flight before every task
 
-1. Before research or edits, verify the repository and branch with `git remote get-url origin` and `git status --short --branch`. Preserve existing work. Run `git fetch origin --prune` and verify `origin/main` exists. If fetching fails, report the blocker instead of assuming cached refs are current.
-2. For new work, start an isolated branch from the freshly fetched `origin/main`. On clean local `main`, fast-forward with `git merge --ff-only origin/main` first. If local main has diverged or the checkout contains unrelated work, leave it intact and use a separate worktree from `origin/main`.
+1. Before research or edits, verify the repository and branch with `git remote get-url origin` and `git status --short --branch`. Preserve existing work. Run `git fetch origin --prune`, then explicitly refresh main with `git fetch origin +refs/heads/main:refs/remotes/origin/main` even in single-branch clones. If fetching fails, report the blocker instead of assuming cached refs are current.
+2. For a read-only review of a specified revision, record and report both that revision and the freshly fetched `origin/main` SHA. Preserve the requested revision and skip the branch and ancestry requirements below. For new work that changes files, start an isolated branch from the freshly fetched `origin/main`. On clean local `main`, fast-forward with `git merge --ff-only origin/main` first. If local main has diverged or the checkout contains unrelated work, leave it intact and use a separate worktree from `origin/main`.
 3. For resumed work, check the branch upstream for concurrent commits and incorporate them safely. If `git merge-base --is-ancestor origin/main HEAD` fails, rebase the clean task branch onto `origin/main` without dropping changes. Never reset, discard, silently stash, or overwrite shared work. Resolve conflicts before proceeding or report the blocker.
-4. Require `git merge-base --is-ancestor origin/main HEAD` to succeed. Record the base with `git rev-parse origin/main` and reread the updated instructions. Repeat the fetch and ancestry check during final synchronization.
+4. Require `git merge-base --is-ancestor origin/main HEAD` to succeed. Record the base with `git rev-parse origin/main` and reread the updated instructions. Repeat both fetch commands in step 1 and the ancestry check during final synchronization.
 
 ## Definition of Done (DoD)
 
