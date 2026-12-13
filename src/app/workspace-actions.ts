@@ -920,9 +920,10 @@ export async function saveBufferChannel(accountId: string, network: SocialNetwor
 
 export async function updateAccountVoice(accountId: string, prompt: string): Promise<ActionOutcome> {
   return runVoidAction("updateAccountVoice", async () => {
-    const { supabase } = await authorizedClient();
-    if (prompt.length > 2000) throw new UserFacingError("El prompt de estilo no puede superar los 2.000 caracteres.");
-    const { error } = await supabase.from("accounts").update({ voice_prompt: prompt }).eq("id", accountId);
+    const { supabase, ownerId } = await authorizedClient();
+    if (typeof prompt !== "string" || prompt.length > 2000) throw new UserFacingError("El prompt de estilo no puede superar los 2.000 caracteres.");
+    const { error } = await supabase.from("accounts").update({ voice_prompt: prompt })
+      .eq("owner_id", ownerId).eq("id", accountId).select("id").single();
     if (error) throw new UserFacingError("No se pudo guardar la voz de la cuenta.");
   }, { defaultErrorMessage: "No se pudo guardar la voz de la cuenta." });
 }
@@ -959,6 +960,7 @@ export async function saveAccountNetworkPrompt(
 export async function updatePublishingMode(mode: "review" | "automatic"): Promise<ActionOutcome> {
   return runVoidAction("updatePublishingMode", async () => {
     const { supabase, ownerId } = await authorizedClient();
+    if (mode !== "review" && mode !== "automatic") throw new UserFacingError("Modo de publicación no válido.");
     const { error } = await supabase.from("app_settings").upsert({
       owner_id: ownerId,
       key: "publishing_mode",

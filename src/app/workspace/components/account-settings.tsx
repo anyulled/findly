@@ -23,9 +23,11 @@ export function AccountSettings(props: AccountSettingsProps) {
   const { accountList, navigation } = props;
   const account = accountList.find(a => (a.id ?? a.name) === navigation.accountKey || a.name === navigation.accountKey)
     ?? (navigation.accountKey ? undefined : accountList[0]);
-  const network = account?.networks.find(n => n === navigation.networkKey) ?? account?.networks[0];
+  const network = navigation.networkKey
+    ? account?.networks.find(n => n === navigation.networkKey)
+    : account?.networks[0];
   if (!account || !network) return (
-    <p role="alert">La cuenta no está disponible. <Button variant="link" onClick={() => navigation.openSettings("accounts")}>Ver cuentas</Button></p>
+    <p role="alert">La cuenta o la red solicitada no está disponible. <Button variant="link" onClick={() => navigation.openSettings("accounts")}>Ver cuentas</Button></p>
   );
   return <Editor key={JSON.stringify([account.id ?? account.name, network])} {...props} account={account} network={network} />;
 }
@@ -91,7 +93,7 @@ function Editor({ accountList, account, network, persistent, navigation, setAcco
     setBusy(true);
     const saved: string[] = [];
     function fail(message: string) {
-      setError(saved.length ? "Ya se guardRefó " + saved.join(" y ") + ". " + message : message);
+      setError(saved.length ? "Ya se guardó " + saved.join(" y ") + ". " + message : message);
     }
     try {
       if (changeVoice) {
@@ -141,7 +143,7 @@ function Editor({ accountList, account, network, persistent, navigation, setAcco
       </div>
       <fieldset disabled={busy} onChange={() => { setNotice(""); setError(""); }}>
         <label>Voz predeterminada de la cuenta
-          <textarea rows={2} value={voice} onChange={event => setVoice(event.target.value)} />
+          <textarea maxLength={2000} rows={2} value={voice} onChange={event => setVoice(event.target.value)} />
         </label>
         <div className={css.networks} role="group" aria-label="Red social">
           {account.networks.map(item => {
