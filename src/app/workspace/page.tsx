@@ -136,6 +136,8 @@ function Dashboard() {
                 setAccountList={ws.setAccountList}
                 syncing={ws.syncingWorkspace}
                 mode={ws.mode}
+                modeChangePending={ws.modeChangePending}
+                modeRecoveryRequired={ws.modeRecoveryRequired}
                 persistent={ws.persistent}
                 bufferApiKeyConfigured={ws.bufferApiKeyConfigured}
                 sources={ws.sources}
@@ -143,6 +145,7 @@ function Dashboard() {
                 onChangeMode={(mode) => {
                   void ws.changeMode(mode);
                 }}
+                onReloadToCheckMode={ws.reloadToCheckPublishingMode}
                 onSourcesChange={ws.setSources}
                 onSyncComplete={ws.refreshWorkspaceAfterSync}
               />

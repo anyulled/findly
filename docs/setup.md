@@ -67,6 +67,8 @@ A connected owner can run **Ajustes → Fuentes → Sincronizar ahora** even wit
 
 Use the names in `.env.example`. Persistent-mode draft generation uses `GROQ_API_KEY` with automatic model discovery from `/openai/v1/models` and optional `GROQ_MODEL` to pin a preferred primary model (plus optional `OPENAI_API_KEY` and `OPENAI_MODEL` as intelligent fallback); the deployment also needs Supabase URL/publishable key and owner email. The Luma sync endpoint needs server-side Supabase service-role and cron secrets. Buffer scheduling needs the server-only API key for each active account and a connected channel in Buffer. The public Supabase URL and publishable key are configuration values, not privileged credentials; browser database access remains protected by RLS. Never place Buffer/Groq/OpenAI/service-role/cron values in a `NEXT_PUBLIC_` variable. `JEV_API_KEY` is a reserved empty placeholder; the application does not call Jev.
 
+For deployment-skew protection, set `NEXT_DEPLOYMENT_ID` to the immutable ID of the build before running `next build`. Use the same ID and artifacts for all replicas of that build, and a different ID for each deployment. This enables Next.js navigation version checks; the publishing-mode control also provides an explicit reload recovery for an already-open tab whose Server Action belongs to an older build.
+
 ## Review and automatic modes
 
 - **Review:** the system prepares a draft for each applicable reminder, account and channel. The owner can edit and approve; the same approval transaction stores the final text as a style example, then Findly schedules that post in Buffer.

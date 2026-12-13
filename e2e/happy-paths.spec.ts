@@ -42,6 +42,20 @@ test("switches between settings tabs using shadcn accessible tabs component", as
   await expect(page.getByRole("heading", { name: "Modo de publicación" })).toBeVisible();
 });
 
+test("switches publishing mode in demo without publishing to Buffer", async ({ page }) => {
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  const automatic = page.getByRole("button", { name: /Automático/ });
+  const review = page.getByRole("button", { name: /Revisión/ });
+
+  await automatic.click();
+  await expect(automatic).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText(/La demo no publica en redes/)).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Esta pestaña pertenece a una versión anterior" })).toHaveCount(0);
+
+  await review.click();
+  await expect(review).toHaveAttribute("aria-pressed", "true");
+});
+
 test("offers X for the Software Crafters Barcelona source account", async ({ page }) => {
   await page.getByRole("button", { name: "Ajustes" }).click();
   await page.getByRole("tab", { name: "Fuentes" }).click();

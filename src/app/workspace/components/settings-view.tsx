@@ -11,22 +11,28 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 interface SettingsViewProps extends Pick<AccountSettingsProps, "navigation" | "setAccountList"> {
   syncing: boolean;
   mode: "review" | "automatic";
+  modeChangePending: boolean;
+  modeRecoveryRequired: boolean;
   persistent: boolean;
   bufferApiKeyConfigured: boolean;
   sources: SourceView[];
   accountList: Account[];
   onChangeMode: (mode: "review" | "automatic") => void;
+  onReloadToCheckMode: () => void;
   onSourcesChange: (sources: SourceView[]) => void;
   onSyncComplete: () => Promise<void>;
 }
 
 export function SettingsView({
   mode,
+  modeChangePending,
+  modeRecoveryRequired,
   persistent,
   bufferApiKeyConfigured,
   sources,
   accountList,
   onChangeMode,
+  onReloadToCheckMode,
   onSourcesChange,
   onSyncComplete,
   syncing,
@@ -102,7 +108,10 @@ export function SettingsView({
               </div>
               <div className={styles.modeChoices}>
                 <button
+                  type="button"
                   className={mode === "review" ? styles.modeChosen : ""}
+                  disabled={modeChangePending || modeRecoveryRequired}
+                  aria-pressed={mode === "review"}
                   onClick={() => {
                     onChangeMode("review");
                   }}
@@ -116,7 +125,10 @@ export function SettingsView({
                   </small>
                 </button>
                 <button
+                  type="button"
                   className={mode === "automatic" ? styles.modeChosen : ""}
+                  disabled={modeChangePending || modeRecoveryRequired}
+                  aria-pressed={mode === "automatic"}
                   onClick={() => {
                     onChangeMode("automatic");
                   }}
@@ -132,6 +144,17 @@ export function SettingsView({
                   </small>
                 </button>
               </div>
+              {modeChangePending && (
+                <p role="status" aria-live="polite">Guardando el modo de publicación…</p>
+              )}
+              {modeRecoveryRequired && (
+                <div role="alert" className={styles.warning}>
+                  <p>Esta pestaña pertenece a una versión anterior. El modo confirmado no ha cambiado. Al recargar se perderán los cambios que aún no hayas guardado.</p>
+                  <button type="button" className={styles.secondaryButton} onClick={onReloadToCheckMode}>
+                    Recargar y comprobar el modo
+                  </button>
+                </div>
+              )}
               {mode === "automatic" && (
                 <div className={styles.warning}>
                   {persistent
