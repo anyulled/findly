@@ -18,8 +18,8 @@ const event: ImportedLumaEvent = {
   detected_language: "en",
 };
 
-test("Luma drafts use linked accounts and approved examples and remain idempotent", async () => {
-  const accounts: GenerationAccount[] = [{ id: "account-1", name: "Community", voice: "Informal", networks: ["LinkedIn", "X"] }];
+test("Luma drafts use linked account voices and approved examples and remain idempotent", async () => {
+  const accounts: GenerationAccount[] = [{ id: "account-1", name: "Community", voice: "Informal", networks: ["LinkedIn", "X"], networkPrompts: { X: "One short observation" } }];
   const example: ApprovedStyleExample = { accountId: "account-1", network: "LinkedIn", language: "en", text: "Come join our community!" };
   const inserted = new Map<string, LumaDraftRow>();
   const generated: PostGenerationInput[] = [];
@@ -67,6 +67,8 @@ test("Luma drafts use linked accounts and approved examples and remain idempoten
   assert.equal(generated.some((input) => input.network === "LinkedIn" && input.reminderDays === 14), false);
   assert.equal(generated.find((input) => input.network === "LinkedIn")?.approvedExamples?.[0].text, example.text);
   assert.equal(generated.find((input) => input.network === "X")?.approvedExamples?.length, 0);
+  assert.ok(generated.filter(({ network }) => network === "LinkedIn").every(({ accountVoice }) => accountVoice === "Informal"));
+  assert.ok(generated.filter(({ network }) => network === "X").every(({ accountVoice }) => accountVoice === "One short observation"));
   assert.ok([...inserted.values()].every((row) => row.status === "review" && row.timezone === "Europe/Madrid"));
 });
 

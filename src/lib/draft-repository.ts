@@ -5,6 +5,7 @@ import { NETWORKS, type SocialNetwork } from "./social-validation";
 import { selectEventAccounts } from "./event-targets";
 import { managedAccount } from "./managed-accounts";
 import { dispatchApprovedPostsWithSupabase, type DispatchBudget } from "./approved-dispatch";
+import { fetchNetworkPrompts } from "./network-prompts";
 import { logger } from "./logger";
 import { fetchApprovedStyleExamples, type StyleExampleQueryContext } from "./style-examples";
 
@@ -82,10 +83,13 @@ export function createSupabaseDraftRepository(
         .order("created_at");
       if (error) throw new Error("Unable to read linked accounts");
 
-      return selectEventAccounts(data ?? [], sourceId, sourceLinks, selectedAccountIds).map((account) => ({
+      const accounts = selectEventAccounts(data ?? [], sourceId, sourceLinks, selectedAccountIds);
+      const prompts = await fetchNetworkPrompts(client, ownerId, accounts.map(({ id }) => id));
+      return accounts.map((account) => ({
         id: account.id,
         name: account.name,
         voice: account.voice_prompt,
+        networkPrompts: prompts.get(account.id),
         networks: account.networks.filter((n): n is SocialNetwork => NETWORKS.includes(n as SocialNetwork)),
         kind: managedAccount(account.name)?.kind ?? "Asociación",
       }));

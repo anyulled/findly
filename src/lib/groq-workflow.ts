@@ -4,6 +4,7 @@ import { computeNextSlotFromSchedule } from "./buffer-sync";
 import { isSubstackUrl } from "./substack";
 import type { ApprovedStyleExample, GeneratedPost, PostGenerationInput } from "./groq";
 import type { SocialNetwork } from "./social-validation";
+import { resolveNetworkPrompt, type NetworkPrompts } from "./network-prompts";
 
 const REMINDER_DAYS = [14, 7, 1] as const;
 // The configured maximum is 3 accounts × 3 networks × 3 reminder offsets.
@@ -14,6 +15,7 @@ export type GenerationAccount = {
   id: string;
   name: string;
   voice: string;
+  networkPrompts?: NetworkPrompts;
   networks: SocialNetwork[];
   kind?: string;
 };
@@ -111,39 +113,43 @@ export async function generateEventDrafts({
   const language = event.language ?? detectTitleLanguage(event.title);
   const existingKeys = new Set(existing.map(({ accountId, network, leadDays }) => reminderKey(accountId, network, leadDays)));
   const isSubstack = isSubstackUrl(event.url);
+  const destinations = accounts.flatMap((account) => account.networks.map((network) => ({
+    account,
+    network,
+    voice: resolveNetworkPrompt(account.voice, account.networkPrompts?.[network]).text,
+    matchingExamples: approvedExamples
+      .filter((example) => example.accountId === account.id && example.network === network && example.language === language)
+      .slice(0, 3),
+  })));
   const candidates = isSubstack
-    ? accounts.flatMap((account) => account.networks.flatMap((network) => {
+    ? destinations.flatMap((destination) => {
+        const { account, network } = destination;
         const leadDays = 1 as const;
         if (existingKeys.has(reminderKey(account.id, network, leadDays))) return [];
         const slot = slotByAccountNetwork?.[`${account.id}:${network}`]
           ?? computeNextSlotFromSchedule(network, undefined, new Set(), now);
-        const matchingExamples = approvedExamples
-          .filter((example) => example.accountId === account.id && example.network === network && example.language === language)
-          .slice(0, 3);
-        return [{ account, network, leadDays, date: slot.date, time: slot.time, matchingExamples }];
-      }))
+        return [{ ...destination, leadDays, date: slot.date, time: slot.time }];
+      })
     : REMINDER_DAYS.flatMap((leadDays) => {
         const date = dateMinusDays(event.date, leadDays);
         const dueAt = madridDateTimeToIso(date, "13:00");
         if (Date.parse(dueAt) <= now.getTime()) return [];
-        return accounts.flatMap((account) => account.networks.flatMap((network) => {
+        return destinations.flatMap((destination) => {
+          const { account, network } = destination;
           if (existingKeys.has(reminderKey(account.id, network, leadDays))) return [];
-          const matchingExamples = approvedExamples
-            .filter((example) => example.accountId === account.id && example.network === network && example.language === language)
-            .slice(0, 3);
-          return [{ account, network, leadDays, date, time: "13:00", matchingExamples }];
-        }));
+          return [{ ...destination, leadDays, date, time: "13:00" }];
+        });
       });
 
   if (candidates.length > MAX_GENERATED_POSTS) {
     throw new Error(`This event would create too many posts (maximum ${MAX_GENERATED_POSTS} per request).`);
   }
 
-  return mapWithConcurrency(candidates, GENERATION_CONCURRENCY, async ({ account, network, leadDays, date, time, matchingExamples }) => {
+  return mapWithConcurrency(candidates, GENERATION_CONCURRENCY, async ({ account, network, leadDays, date, time, matchingExamples, voice }) => {
     const generated = await generate({
       accountId: account.id,
       accountName: account.name,
-      accountVoice: account.voice,
+      accountVoice: voice,
       accountKind: account.kind,
       network,
       language,

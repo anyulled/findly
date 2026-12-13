@@ -16,7 +16,7 @@ const event = {
 };
 
 const accounts: GenerationAccount[] = [
-  { id: "account-1", name: "Personal", voice: "Cercano y curioso.", networks: ["LinkedIn", "X"] },
+  { id: "account-1", name: "Personal", voice: "Cercano y curioso.", networks: ["LinkedIn", "X"], networkPrompts: { X: "Una sola observación." } },
   { id: "account-2", name: "Comunidad", voice: "Entusiasta y concreto.", networks: ["Bluesky"] },
 ];
 
@@ -45,6 +45,11 @@ describe("generateEventDrafts", () => {
     assert.equal(drafts.some((draft) => draft.leadDays === 1), true);
     assert.equal(inputs.find((input) => input.network === "X")?.approvedExamples?.[0]?.text, "Muestra de X aprobada.");
     assert.equal(inputs.some((input) => input.accountId === "account-1" && input.approvedExamples?.some((example) => example.text === "Muestra de otra cuenta.")), false);
+    assert.deepEqual([...new Set(inputs.map(({ network, accountVoice }) => `${network}: ${accountVoice}`))], [
+      "LinkedIn: Cercano y curioso.",
+      "Bluesky: Entusiasta y concreto.",
+      "X: Una sola observación.",
+    ]);
     assert.equal(new Set(inputs.map((input) => input.accountId)).size, 2);
   });
 
@@ -132,9 +137,10 @@ describe("generateEventDrafts", () => {
         "account-1:X": { date: "2026-11-02", time: "14:00" },
       },
       now: new Date("2026-11-01T10:00:00.000Z"),
-      generate: async (input) => ({ text: `${input.network}: ${input.event.title}` }),
+      generate: async (input) => ({ text: input.accountVoice }),
     });
 
+    assert.deepEqual(drafts.map(({ text }) => text), ["Cercano y curioso.", "Una sola observación."]);
     assert.equal(drafts.length, 2);
     assert.deepEqual(
       drafts.map((d) => ({ network: d.network, leadDays: d.leadDays, date: d.date, time: d.time })),

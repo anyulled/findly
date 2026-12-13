@@ -24,6 +24,7 @@ import { parseSubstackFeed, sortSubstackPostsReverseChronological } from "@/lib/
 import { dispatchApprovedPostsWithSupabase } from "@/lib/approved-dispatch";
 import { toAttemptLogRow, type LumaDraftRepository, type ImportedLumaEvent, type LLMLogRow } from "@/lib/luma-drafts";
 import { buildRegeneratedPostUpdate, regeneratePostContent } from "@/lib/post-regeneration";
+import { fetchNetworkPrompts, validateNetworkPrompt, type NetworkPrompts } from "@/lib/network-prompts";
 import { fetchApprovedStyleExamples } from "@/lib/style-examples";
 import type { LLMAttemptHandler } from "@/lib/llm-provider";
 
@@ -41,6 +42,7 @@ export type AccountView = {
   bufferApiKeyEnv: string;
   bufferApiKeyConfigured: boolean;
   prompt: string;
+  networkPrompts?: NetworkPrompts;
   networks: SocialNetwork[];
   bufferChannels: Partial<Record<SocialNetwork, string>>;
   styleExampleCount: number;
@@ -145,7 +147,7 @@ async function authorizedClient() {
   return { supabase, ownerId: user.id, user };
 }
 
-function accountView(row: { id: string; name: string; account_type: string; voice_prompt: string; networks: string[]; enabled: boolean }, index: number, bufferChannels: Partial<Record<SocialNetwork, string>> = {}, styleExampleCount = 0): AccountView {
+function accountView(row: { id: string; name: string; account_type: string; voice_prompt: string; networks: string[]; enabled: boolean }, index: number, bufferChannels: Partial<Record<SocialNetwork, string>> = {}, styleExampleCount = 0, networkPrompts?: NetworkPrompts): AccountView {
   const managed = managedAccount(row.name) ?? MANAGED_ACCOUNTS[index % MANAGED_ACCOUNTS.length];
   if (!managedAccount(row.name)) throw new Error(`La cuenta «${row.name}» no pertenece a las tres cuentas configuradas.`);
   const credential = bufferCredentialForAccount(managed.name);
@@ -161,6 +163,7 @@ function accountView(row: { id: string; name: string; account_type: string; voic
     bufferApiKeyEnv: managed.apiKeyEnv,
     bufferApiKeyConfigured: Boolean(credential.apiKey),
     prompt: row.voice_prompt,
+    networkPrompts,
     networks,
     bufferChannels,
     styleExampleCount,
@@ -253,7 +256,7 @@ export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
     const accountNames = new Map<string, string>();
     for (const account of accounts) if (account.id) accountNames.set(account.id, account.name);
 
-    const [eventsResult, postsResult, settingsResult, sourcesResult, sourceAccountsResult, channelResult, examplesResult] = await Promise.all([
+    const [eventsResult, postsResult, settingsResult, sourcesResult, sourceAccountsResult, channelResult, examplesResult, networkPrompts] = await Promise.all([
       supabase.from("events").select("id,title,starts_at,location,description,event_url,detected_language,source_id,target_account_ids").order("starts_at", { ascending: false }),
       supabase.from("posts").select("id,event_id,account_id,network,lead_days,due_at,content,status,language,last_error,buffer_post_id,generation_origin,generation_error_code").order("due_at"),
       supabase.from("app_settings").select("value").eq("key", "publishing_mode").maybeSingle(),
@@ -261,6 +264,7 @@ export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
       supabase.from("source_accounts").select("source_id,account_id,networks"),
       supabase.from("account_buffer_channels").select("account_id,network,buffer_channel_id"),
       supabase.from("style_examples").select("account_id"),
+      fetchNetworkPrompts(supabase, ownerId, rows.map(({ id }) => id)),
     ]);
     if (eventsResult.error || postsResult.error || settingsResult.error || sourcesResult.error || sourceAccountsResult.error || channelResult.error || examplesResult.error) {
       throw new Error("No se pudo cargar el calendario desde Supabase. Comprueba que has aplicado las migraciones.");
@@ -293,7 +297,7 @@ export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
     }
     const exampleCounts = new Map<string, number>();
     for (const example of examplesResult.data ?? []) exampleCounts.set(example.account_id, (exampleCounts.get(example.account_id) ?? 0) + 1);
-    const accountsWithChannels = rows.map((row, index) => accountView(row, index, channelIdsByAccount.get(row.id), exampleCounts.get(row.id) ?? 0));
+    const accountsWithChannels = rows.map((row, index) => accountView(row, index, channelIdsByAccount.get(row.id), exampleCounts.get(row.id) ?? 0, networkPrompts.get(row.id)));
     const posts: PostView[] = (postsResult.data ?? []).flatMap((row) => {
       const view = mapPostRowToView(row, accountNames);
       return view ? [view] : [];
@@ -702,15 +706,18 @@ export async function regeneratePostAction(postId: string): Promise<ActionResult
       .single();
     if (accErr || !account) throw new UserFacingError("No se encontró la cuenta asociada.");
 
-    const approvedExamples = await fetchApprovedStyleExamples(supabase, {
-      ownerId,
-      segments: [{
-        accountId: post.account_id,
-        network: post.network as SocialNetwork,
-        language: post.language as PostLanguage,
-      }],
-      limitPerSegment: 3,
-    });
+    const [approvedExamples, prompts] = await Promise.all([
+      fetchApprovedStyleExamples(supabase, {
+        ownerId,
+        segments: [{
+          accountId: post.account_id,
+          network: post.network as SocialNetwork,
+          language: post.language as PostLanguage,
+        }],
+        limitPerSegment: 3,
+      }),
+      fetchNetworkPrompts(supabase, ownerId, [account.id]),
+    ]);
 
     const attemptLogs: LLMLogRow[] = [];
     const trackingHandler: LLMAttemptHandler = (attempt) => {
@@ -736,6 +743,7 @@ export async function regeneratePostAction(postId: string): Promise<ActionResult
           id: account.id,
           name: account.name,
           voicePrompt: account.voice_prompt,
+          networkPrompts: prompts.get(account.id),
           accountType: account.account_type,
         },
         approvedExamples,
@@ -854,6 +862,35 @@ export async function updateAccountVoice(accountId: string, prompt: string): Pro
     const { error } = await supabase.from("accounts").update({ voice_prompt: prompt }).eq("id", accountId);
     if (error) throw new UserFacingError("No se pudo guardar la voz de la cuenta.");
   }, { defaultErrorMessage: "No se pudo guardar la voz de la cuenta." });
+}
+
+export async function saveAccountNetworkPrompt(
+  accountId: string,
+  network: SocialNetwork,
+  prompt: string | null,
+): Promise<ActionOutcome> {
+  return runVoidAction("saveAccountNetworkPrompt", async () => {
+    const { supabase, ownerId } = await authorizedClient();
+    if (!NETWORKS.includes(network) || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(accountId)) {
+      throw new UserFacingError("Cuenta o red no válida.");
+    }
+
+    const value = validateNetworkPrompt(prompt);
+    const { data: account, error: accountError } = await supabase.from("accounts")
+      .select("networks").eq("owner_id", ownerId).eq("id", accountId).eq("enabled", true).maybeSingle();
+    if (accountError) throw new Error(`Unable to read prompt destination (${accountError.code})`);
+    if (!account?.networks.includes(network)) {
+      throw new UserFacingError("La red no está activada para esta cuenta.");
+    }
+
+    const table = supabase.from("account_network_prompts");
+    const { error } = value === null
+      ? await table.delete().eq("owner_id", ownerId).eq("account_id", accountId).eq("network", network)
+      : await table.upsert({ owner_id: ownerId, account_id: accountId, network, prompt: value }, {
+          onConflict: "owner_id,account_id,network",
+        });
+    if (error) throw new Error(`Unable to save network prompt (${error.code})`);
+  }, { defaultErrorMessage: "No se pudieron guardar las instrucciones de la red." });
 }
 
 export async function updatePublishingMode(mode: "review" | "automatic"): Promise<ActionOutcome> {

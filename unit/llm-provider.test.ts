@@ -394,8 +394,11 @@ describe("LLMFallbackChain", () => {
     assert.match(personalSystem, /speaker participating in this event/);
     assert.match(personalSystem, /Inspect the event description/);
     assert.match(personalSystem, /talk title/);
-    assert.match(personalSystem, /Tone: Must sound authentic, organic, genuinely enthusiastic/);
-    assert.match(personalSystem, /🍺🍕/);
+    assert.match(personalSystem, /Voice and style instructions: Warm, informal, and welcoming/);
+    assert.doesNotMatch(personalSystem, /Tone:|Write one informal|Write in first person/);
+    assert.match(personalSystem, /Use only the supplied facts/);
+    assert.match(personalSystem, /Character limit/i);
+    assert.match(personalSystem, /Thank the host for providing the space/);
     assert.match(personalSystem, /dentro de dos semanas/);
 
     const associationInput: PostGenerationInput = {
@@ -409,7 +412,7 @@ describe("LLMFallbackChain", () => {
     const assocMessages = buildMessages(associationInput);
     const assocSystem = assocMessages[0].content;
     assert.match(assocSystem, /community\/association organizing team/);
-    assert.doesNotMatch(assocSystem, /🍺🍕/);
+    assert.doesNotMatch(assocSystem, /Thank the host/);
     assert.match(assocSystem, /dentro de una semana/);
   });
 
