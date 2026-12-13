@@ -20,7 +20,7 @@ export function WorkspaceTopbar({ tab, syncingWorkspace, openAddForm }: Workspac
             Actualizando…
           </span>
         )}
-        <span className={styles.tz} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+        <span className={styles.tz}>
           <Clock size={14} aria-hidden="true" /> Europe/Madrid
         </span>
         <Button variant="ghost" size="sm" className={styles.helpBtn}>
