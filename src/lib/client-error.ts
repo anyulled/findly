@@ -4,6 +4,12 @@ function extractErrorMessage(error: unknown): string {
   return "";
 }
 
+/** Detects the specific Next.js Server Action failure caused by deployment skew. */
+export function isMissingServerActionError(error: unknown): boolean {
+  const message = extractErrorMessage(error);
+  return /failed to find server action|server action.{0,30}(?:not found|does not exist)|older or newer deployment/i.test(message);
+}
+
 /**
  * Sanitizes error messages originating from Server Actions, network requests,
  * or React runtime, ensuring minified error strings or technical stack traces

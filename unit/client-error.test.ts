@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { sanitizeClientErrorMessage } from "../src/lib/client-error";
+import { isMissingServerActionError, sanitizeClientErrorMessage } from "../src/lib/client-error";
+
+describe("isMissingServerActionError", () => {
+  it("recognizes the Next.js missing action deployment-skew message", () => {
+    assert.equal(isMissingServerActionError(new Error('Failed to find Server Action "abc". This request might be from an older or newer deployment.')), true);
+    assert.equal(isMissingServerActionError("Server Action not found"), true);
+  });
+
+  it("does not classify ordinary action and network errors as deployment skew", () => {
+    assert.equal(isMissingServerActionError(new Error("No se pudo guardar el modo.")), false);
+    assert.equal(isMissingServerActionError(new Error("Failed to fetch")), false);
+    assert.equal(isMissingServerActionError(null), false);
+  });
+});
 
 describe("sanitizeClientErrorMessage", () => {
   it("returns fallback message when error is null, undefined, or empty", () => {

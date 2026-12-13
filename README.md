@@ -47,6 +47,8 @@ npm run dev
 
 Abre http://localhost:3000 para ver la página de presentación; **Acceder** abre el espacio de trabajo en `/workspace`. Sin variables de Supabase, el espacio funciona en modo demo en desarrollo. En producción, el espacio requiere Supabase y la cuenta autorizada. Para configurar persistencia y acceso con Google, sigue [docs/setup.md](docs/setup.md) y usa `.env.example` como referencia; las credenciales reales no deben añadirse al repositorio. La validación y aplicación automática de migraciones se describe en [docs/database-migrations.md](docs/database-migrations.md).
 
+Para cada despliegue, configura `NEXT_DEPLOYMENT_ID` con el identificador inmutable del build para que Next.js detecte cambios de versión en las navegaciones. Si una pestaña abierta intenta usar una Server Action de un build anterior al cambiar el modo de publicación, Ajustes conserva el último modo confirmado y ofrece recargar para comprobar el valor persistido; el cambio no se reenvía automáticamente.
+
 ## Comprobaciones
 
 ```bash

@@ -21,6 +21,8 @@ Work on any issue, feature, or bug fix is complete only when:
 
 Use the hosting provider's Git integration to deploy from `main` and create preview deployments for pull requests. This keeps deploy credentials out of GitHub Actions and avoids paid runner/deployment automation. Connect the repository in the provider dashboard, select the repository root, and configure any production environment variables there. Do not commit `.env` files or credentials.
 
+Configure `NEXT_DEPLOYMENT_ID` as a unique value for each deployment during the build (for example, the hosting provider's immutable deployment identifier). All replicas serving the same build must share that value and its matching build artifacts. Next.js uses it to detect client navigation across deployments; if an already-open tab invokes an action ID from an older build, the publishing-mode control also offers a manual reload and never retries the mutation. If the host cannot provide a stable per-build identifier, this navigation protection remains inactive, while the explicit reload recovery still applies.
+
 Before enabling a free hosting plan, confirm that its current terms allow the intended use for association accounts. If not, select a plan/provider whose terms fit. No deploy integration is enabled by this repository workflow itself.
 
 ## RSI plan

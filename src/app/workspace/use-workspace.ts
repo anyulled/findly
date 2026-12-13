@@ -38,7 +38,7 @@ import {
   makeDates,
   starterPosts,
 } from "./workspace-calendar-dates";
-import { sanitizeClientErrorMessage } from "@/lib/client-error";
+import { isMissingServerActionError, sanitizeClientErrorMessage } from "@/lib/client-error";
 import { confirmAsync } from "@/lib/confirm-dialog";
 import { toast } from "@/components/ui/toast";
 import {
@@ -68,6 +68,9 @@ export function useWorkspace() {
   const [sources, setSources] = useState<SourceView[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
   const [mode, setMode] = useState<"review" | "automatic">("review");
+  const [modeChangePending, setModeChangePending] = useState(false);
+  const [modeRecoveryRequired, setModeRecoveryRequired] = useState(false);
+  const modeChangeLock = useRef(false);
   const [profile, setProfile] = useState<UserProfile>({
     name: "Administrador",
     email: "",
@@ -487,6 +490,10 @@ export function useWorkspace() {
   }
 
   async function changeMode(nextMode: "review" | "automatic") {
+    if (modeChangeLock.current || modeRecoveryRequired || nextMode === mode) return;
+    modeChangeLock.current = true;
+    setModeChangePending(true);
+    setModeRecoveryRequired(false);
     try {
       if (persistent) {
         const result = await updatePublishingMode(nextMode);
@@ -498,8 +505,19 @@ export function useWorkspace() {
       setMode(nextMode);
       notify("", "info");
     } catch (error) {
+      if (isMissingServerActionError(error)) {
+        setModeRecoveryRequired(true);
+        return;
+      }
       notify(sanitizeClientErrorMessage(error, "No se pudo guardar el modo."), "error");
+    } finally {
+      modeChangeLock.current = false;
+      setModeChangePending(false);
     }
+  }
+
+  function reloadToCheckPublishingMode() {
+    window.location.reload();
   }
 
   async function retryPost(post: Post) {
@@ -695,6 +713,8 @@ export function useWorkspace() {
     setSources,
     posts,
     mode,
+    modeChangePending,
+    modeRecoveryRequired,
     profile,
     bufferApiKeyConfigured,
     selected,
@@ -738,6 +758,7 @@ export function useWorkspace() {
     changeMode,
     settings,
     reviewChannel,
+    reloadToCheckPublishingMode,
     retryPost,
     confirmReconciledPost,
     confirmPostAbsent,
