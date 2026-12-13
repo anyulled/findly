@@ -67,3 +67,7 @@ Las pruebas de instrucciones por red cubren precedencia, validación, previsuali
 Los tests de Groq comprueban categorías seguras de error, el origen persistido y que los textos básicos permanecen en revisión en modo automático. Playwright verifica cómo se muestra el origen desconocido y el fallo de generación con datos simulados; no llama a Groq.
 
 La extracción OpenGraph limita la lectura del cuerpo a 512.000 bytes y cancela respuestas que superan ese tamaño.
+
+## Buffer destinations
+
+The unit tests mock the Buffer directory, scheduling calls and queue responses. They cover complete and partial organization discovery, connected profile selection for Personal/LinkedIn, stale mappings, shared credentials, calendar consistency, rejected channels, concurrent claims, and paginated checks of the original destination after an uncertain result. Test credentials and posts exist only in fixtures.

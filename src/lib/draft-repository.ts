@@ -7,6 +7,8 @@ import { managedAccount } from "./managed-accounts";
 import { dispatchApprovedPostsWithSupabase, type DispatchBudget } from "./approved-dispatch";
 import { fetchNetworkPrompts } from "./network-prompts";
 import { logger } from "./logger";
+import { BUFFER_MAPPING_COLUMNS } from "./buffer-destinations";
+import type { BufferChannelMapping } from "./buffer-directory";
 import { fetchApprovedStyleExamples, type StyleExampleQueryContext } from "./style-examples";
 
 export interface SupabaseDraftRepositoryOptions {
@@ -139,6 +141,16 @@ export function createSupabaseDraftRepository(
       } catch (err) {
         logger.warn("Unable to persist LLM generation logs", {}, err);
       }
+    },
+
+    async listBufferMappings(): Promise<BufferChannelMapping[] | null> {
+      const { data, error } = await client.from<BufferChannelMapping[]>("account_buffer_channels")
+        .select(BUFFER_MAPPING_COLUMNS).eq("owner_id", ownerId);
+      if (error) {
+        logger.warn("Unable to load Buffer mappings for draft scheduling");
+        return null;
+      }
+      return data ?? [];
     },
 
     async scheduleAutomaticPosts(_ownerId: string, eventId: string, accountIds: string[]): Promise<void> {

@@ -133,6 +133,23 @@ test("marks Buffer UNEXPECTED GraphQL errors as having an unknown outcome", asyn
   });
 });
 
+test("treats a GraphQL error without a recognized rejection code as uncertain", async () => {
+  const client = new BufferClient({
+    apiKey: "test-api-key",
+    fetchImpl: async () => response({ errors: [{ message: "Resolver stopped" }] }),
+  });
+  await assert.rejects(client.schedulePost(input), (error: unknown) =>
+    error instanceof BufferApiError && error.outcome === "unknown");
+});
+
+test("treats an HTTP request timeout as uncertain", async () => {
+  const client = new BufferClient({
+    apiKey: "test-api-key",
+    fetchImpl: async () => new Response("", { status: 408 }),
+  });
+  await assert.rejects(client.schedulePost(input), BufferUncertainResultError);
+});
+
 test("marks transport failures as uncertain and requires reconciliation before retry", async () => {
   const client = new BufferClient({
     apiKey: "test-api-key",
