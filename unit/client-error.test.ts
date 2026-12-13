@@ -6,6 +6,7 @@ describe("isMissingServerActionError", () => {
   it("recognizes the Next.js missing action deployment-skew message", () => {
     assert.equal(isMissingServerActionError(new Error('Failed to find Server Action "abc". This request might be from an older or newer deployment.')), true);
     assert.equal(isMissingServerActionError("Server Action not found"), true);
+    assert.equal(isMissingServerActionError(new Error('Server Action "' + "a".repeat(42) + '" was not found on the server.')), true);
   });
 
   it("does not classify ordinary action and network errors as deployment skew", () => {

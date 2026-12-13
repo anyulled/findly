@@ -110,7 +110,7 @@ export function SettingsView({
                 <button
                   type="button"
                   className={mode === "review" ? styles.modeChosen : ""}
-                  disabled={modeChangePending || modeRecoveryRequired}
+                  disabled={syncing || modeChangePending || modeRecoveryRequired}
                   aria-pressed={mode === "review"}
                   onClick={() => {
                     onChangeMode("review");
@@ -127,7 +127,7 @@ export function SettingsView({
                 <button
                   type="button"
                   className={mode === "automatic" ? styles.modeChosen : ""}
-                  disabled={modeChangePending || modeRecoveryRequired}
+                  disabled={syncing || modeChangePending || modeRecoveryRequired}
                   aria-pressed={mode === "automatic"}
                   onClick={() => {
                     onChangeMode("automatic");

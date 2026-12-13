@@ -47,10 +47,10 @@ function Editor({ accountList, account, network, persistent, navigation, setAcco
   const override = custom ? prompt.trim() : null;
   const changeVoice = voice.trim() !== account.prompt;
   const changePrompt = override !== savedOverride;
-  const changeChannel = choice !== null && choice !== savedChannel;
-  const dirty = changeVoice || changePrompt || changeChannel;
   const { data, error: directoryError } = directory.lookup(account);
   const destination = data?.destinations[network];
+  const changeChannel = choice !== null && (choice !== savedChannel || destination?.status === "stale");
+  const dirty = changeVoice || changePrompt || changeChannel;
   const preview = previewAccountNetworkInstructions({ ...account, prompt: voice }, network, override);
 
   useEffect(() => {
@@ -82,6 +82,7 @@ function Editor({ accountList, account, network, persistent, navigation, setAcco
 
   async function save() {
     if (busy || !dirty) return;
+    if (changeChannel && !destination?.candidates.some(item => item.id === choice)) return setError("Verifica de nuevo el canal antes de guardar.");
     setError("");
     setNotice("");
     if (custom && !override) return setError("Escribe instrucciones o elige la voz de la cuenta.");
@@ -177,7 +178,7 @@ function Editor({ accountList, account, network, persistent, navigation, setAcco
           <label><input type="radio" name="voice" checked={custom} onChange={() => setCustom(true)} /> Personalizar</label>
         </div>
         {custom && <label>Prompt de sistema para {network}
-          <textarea rows={5} value={prompt} onChange={event => setPrompt(event.target.value)} />
+          <textarea maxLength={2000} rows={5} value={prompt} onChange={event => setPrompt(event.target.value)} />
         </label>}
         <details>
           <summary>Ver instrucciones efectivas</summary>
