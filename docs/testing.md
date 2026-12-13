@@ -8,7 +8,7 @@ The current E2E coverage checks:
 
 - Public landing at `/`, the top-right **Acceder** link into `/workspace`, and responsive layout at 375, 768, 1024 and 1440 pixels.
 - Sidebar navigation column alignment verifying that the section navigation icons start within 1px of each other horizontally in the initial `/workspace` state.
-- Switching between settings tabs (Preferencias generales and Fuentes) using the accessible shadcn Tabs component.
+- Switching between settings tabs (Publicación, Cuentas y redes and Fuentes) using the accessible shadcn Tabs component.
 - Switching the publishing mode in demo mode without contacting Buffer.
 - Switching between period tabs in AI statistics view (Todo, Últimos 30 días, Últimos 7 días) using the accessible shadcn Tabs component.
 - Switching the calendar between its default fortnight, week, and month views using the accessible shadcn Tabs component.
@@ -34,7 +34,9 @@ The event URL extractor is covered by fetch-mocked unit cases for JSON-LD, metad
 
 The OAuth callback tests exercise code exchange success and failure with a simulated exchange function. A successful callback without a `next` parameter goes to `/workspace`. Redirect destinations are resolved against the application origin, and external, protocol-relative, backslash-normalized, and credential-bearing values fall back to `/`. These tests do not contact Supabase or exercise a live OAuth provider.
 
-Missing Next.js Server Action errors are unit tested so deployment-skew failures can be distinguished from ordinary save and network errors. The recovery control reloads only when explicitly selected; it does not replay the attempted mode change. The two-build production reproduction is not part of the automated suite because it requires a persistent authenticated workspace to invoke the action from the older client build.
+Missing Next.js Server Action errors are unit tested so deployment-skew failures can be distinguished from ordinary save and network errors. The recovery control reloads only when explicitly selected; it does not replay the attempted mode change. For a two-build smoke test, open Publicación on production build A with a test owner session, then serve a separately built B on the same origin. Click Automático in the still-open tab. Verify a missing-action response, the recovery notice and zero writes to app_settings. Reload using the notice, verify the persisted mode and zero replays, then deliberately switch once and check for exactly one write. This was exercised locally with simulated Supabase auth and storage. It is separate from the demo suite.
+
+`e2e/settings.spec.ts` covers keyboard navigation, draft preservation, account/network isolation, inheritance, preview, mobile width and the failed-post shortcut. These browser tests use demo storage and do not send posts.
 
 The required `Database migrations` CI check uses an isolated local Postgres database. It first applies migrations through `202610310006`, seeds duplicate legacy aliases and deliberately conflicting account/channel/post rows, verifies that migration `202610310007` rolls back without changing them, removes only that disposable conflict fixture, and applies `202610310007` again to verify that valid source links, channel mappings, posts and style examples survive consolidation. It then resets a clean database, applies every migration in order, lints the resulting schema and functions, and executes every SQL regression under `supabase/tests/`. The reconciliation SQL regression exercises RLS and real state transitions, including concurrent bootstrap calls, concurrent claim prevention and fencing of stale responses. It does not connect to the hosted project; deployment happens only after a migration reaches `main`. See [database migrations](database-migrations.md) for the local command and deployment configuration.
 
