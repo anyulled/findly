@@ -9,7 +9,7 @@ test("keeps overrides scoped by account and network and restores inheritance", a
   await page.getByLabel("Personalizar", { exact: true }).check();
   await prompt.fill("Personal LinkedIn · un ejemplo concreto");
   await page.getByText("Ver instrucciones efectivas").click();
-  await expect(page.locator("pre")).toContainText("Personal LinkedIn · un ejemplo concreto");
+  await expect(page.locator("details pre")).toContainText("Personal LinkedIn · un ejemplo concreto");
   await save.click();
   await expect(page.getByText("Cambios guardados en este navegador.")).toBeVisible();
   await page.getByRole("button", { name: /^X Heredado/ }).click();
