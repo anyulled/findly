@@ -137,7 +137,14 @@ const target = {
 test("reconciliation searches the exact original destination across pages and includes sent posts", async () => {
   const cursors: (string | null)[] = [];
   const result = await findBufferDispatchMatches("credential", target, "Post content", async (_url, init) => {
-    const { input, after } = JSON.parse(String(init?.body)).variables;
+    const { query, variables } = JSON.parse(String(init?.body));
+    if (query.includes("organizations")) {
+      return Response.json({ data: { account: { organizations: [{ id: "original-org", name: "Original" }] } } });
+    }
+    if (query.includes("GetChannels")) {
+      return Response.json({ data: { channels: [bufferChannel("original-channel", "Profile", "linkedin", "original-org")] } });
+    }
+    const { input, after } = variables;
     assert.equal(input.organizationId, "original-org");
     assert.deepEqual(input.filter, {
       channelIds: ["original-channel"], createdAt: { start: "2026-12-13T15:59:00.000Z" },
@@ -161,4 +168,15 @@ test("partial or inconsistent queue results cannot count as absence", async () =
     Response.json({ data: { posts: { edges: [{ node: { id: "post", text: "Text", channelId: "wrong-channel" } }], pageInfo: { hasNextPage: false } } } })), /comprobar la cola/);
   await assert.rejects(readBufferQueue("key", "org", { channelIds: ["channel"] }, async () =>
     Response.json({ errors: [{ message: "partial read" }] })), /comprobar la cola/);
+});
+
+test("reconciliation cannot interpret an empty response for a missing original channel as absence", async () => {
+  await assert.rejects(findBufferDispatchMatches("credential", target, "Post content", async (_url, init) => {
+    const { query } = JSON.parse(String(init?.body));
+    if (query.includes("organizations")) {
+      return Response.json({ data: { account: { organizations: [{ id: "original-org", name: "Original" }] } } });
+    }
+    if (query.includes("GetChannels")) return Response.json({ data: { channels: [] } });
+    return assert.fail("Cannot reconcile absence via an unknown destination");
+  }), /comprobar la cola/);
 });

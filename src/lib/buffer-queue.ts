@@ -1,4 +1,4 @@
-import { readBufferData } from "./buffer-directory";
+import { BufferDirectoryBatch, readBufferData } from "./buffer-directory";
 
 export interface BufferQueuePost {
   id: string;
@@ -82,14 +82,23 @@ export interface BufferDispatchTarget {
   scheduling_buffer_started_at: string | null;
 }
 
-function readDispatchQueue(apiKey: string, target: BufferDispatchTarget, fetchImpl: typeof fetch) {
+async function readDispatchQueue(apiKey: string, target: BufferDispatchTarget, fetchImpl: typeof fetch) {
   const { scheduling_buffer_channel_id: channelId, scheduling_buffer_organization_id: organizationId } = target;
   if (!target.scheduling_buffer_started_at) return null;
   if (!channelId || !organizationId) throw new Error(BUFFER_QUEUE_UNAVAILABLE);
+  const directory = await new BufferDirectoryBatch(fetchImpl).read(apiKey);
+  if (directory.byId.get(channelId)?.identity.organizationId !== organizationId) {
+    // An empty result for a deleted channel cannot prove that a send failed.
+    throw new Error(BUFFER_QUEUE_UNAVAILABLE);
+  }
   // Include a small overlap so clock skew between Buffer and Supabase cannot
   // hide a recently created post from the operator.
   const start = new Date(Date.parse(target.scheduling_buffer_started_at) - 60_000).toISOString();
   return readBufferQueue(apiKey, organizationId, { channelIds: [channelId], createdAt: { start } }, fetchImpl);
+}
+
+function normalizedText(content: string): string {
+  return content.replaceAll("\r\n", "\n").trim();
 }
 
 export async function findBufferDispatchMatches(
@@ -100,11 +109,11 @@ export async function findBufferDispatchMatches(
 ): Promise<Array<{ id: string; exact: boolean }> | null> {
   const posts = await readDispatchQueue(apiKey, target, fetchImpl);
   if (!posts) return null;
-  const normalized = content.trim();
+  const normalized = normalizedText(content);
   const dueAt = target.scheduling_buffer_due_at;
   return posts.flatMap((post) => {
-    const sameText = post.text.trim() === normalized;
+    const sameText = normalizedText(post.text) === normalized;
     const sameTime = Boolean(dueAt && post.dueAt && Date.parse(post.dueAt) === Date.parse(dueAt));
-    return sameText || sameTime ? [{ id: post.id, exact: sameText && (!dueAt || sameTime) }] : [];
+    return sameText || sameTime ? [{ id: post.id, exact: sameText && (!dueAt || !post.dueAt || sameTime) }] : [];
   });
 }
