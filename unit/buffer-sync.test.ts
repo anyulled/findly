@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { BufferDirectoryBatch } from "../src/lib/buffer-directory";
+import { bufferChannel } from "./helpers/buffer-fixtures";
 import {
   computeNextSlotFromSchedule,
   fetchNextChannelSlotsForAccount,
   fetchScheduledPostsForAccount,
-  invalidateBufferSyncCache,
   mapServiceToNetwork,
   syncBufferScheduledPosts,
   type BufferSyncAccount,
@@ -29,18 +30,16 @@ test("fetchScheduledPostsForAccount returns empty results when API key is missin
   assert.deepEqual(result2, { posts: [], channels: [] });
 });
 
-test("fetchScheduledPostsForAccount returns empty results on network failure or HTTP errors", async () => {
+test("fetchScheduledPostsForAccount reports unavailable on network failure or HTTP errors", async () => {
   const mockFetchNetworkError: typeof fetch = async () => {
     throw new Error("Network offline");
   };
-  const result1 = await fetchScheduledPostsForAccount("valid-key", "Personal", "acc-1", mockFetchNetworkError);
-  assert.deepEqual(result1, { posts: [], channels: [] });
+  await assert.rejects(fetchScheduledPostsForAccount("valid-key", "Personal", "acc-1", mockFetchNetworkError), /consultar todos/);
 
   const mockFetchHttp500: typeof fetch = async () => {
     return new Response("Internal Server Error", { status: 500 });
   };
-  const result2 = await fetchScheduledPostsForAccount("valid-key", "Personal", "acc-1", mockFetchHttp500);
-  assert.deepEqual(result2, { posts: [], channels: [] });
+  await assert.rejects(fetchScheduledPostsForAccount("valid-key", "Personal", "acc-1", mockFetchHttp500), /consultar todos/);
 });
 
 test("fetchScheduledPostsForAccount returns empty results when no organization is found", async () => {
@@ -67,18 +66,19 @@ test("fetchScheduledPostsForAccount discovers channels and retrieves scheduled p
       return new Response(JSON.stringify({
         data: {
           channels: [
-            { id: "chan-x", name: "My X", service: "twitter" },
-            { id: "chan-li", name: "My LinkedIn", service: "linkedin" },
-            { id: "chan-bs", name: "My Bluesky", service: "bluesky" },
-            { id: "chan-ig", name: "My Instagram", service: "instagram" },
+            bufferChannel("chan-x", "My X", "twitter", "org-123"),
+            bufferChannel("chan-li", "My LinkedIn", "linkedin", "org-123"),
+            bufferChannel("chan-bs", "My Bluesky", "bluesky", "org-123"),
+            bufferChannel("chan-ig", "My Instagram", "instagram", "org-123"),
           ],
         },
       }), { status: 200 });
     }
-    if (body.query.includes("GetScheduledPosts")) {
+    if (body.query.includes("GetBufferQueue")) {
       return new Response(JSON.stringify({
         data: {
           posts: {
+            pageInfo: { hasNextPage: false, endCursor: null },
             edges: [
               {
                 node: {
@@ -98,24 +98,6 @@ test("fetchScheduledPostsForAccount discovers channels and retrieves scheduled p
                   status: "scheduled",
                 },
               },
-              {
-                node: {
-                  id: "post-3",
-                  text: "Unknown channel",
-                  dueAt: "2026-11-02T15:00:00.000Z",
-                  channelId: "chan-unknown",
-                  status: "scheduled",
-                },
-              },
-              {
-                node: {
-                  id: "post-4",
-                  text: "",
-                  dueAt: "2026-11-02T16:00:00.000Z",
-                  channelId: "chan-li",
-                  status: "scheduled",
-                },
-              },
             ],
           },
         },
@@ -126,8 +108,8 @@ test("fetchScheduledPostsForAccount discovers channels and retrieves scheduled p
 
   const result = await fetchScheduledPostsForAccount("valid-key", "Personal", "acc-1", mockFetch);
   assert.equal(result.channels.length, 3);
-  assert.deepEqual(result.channels[0], { network: "X", channelId: "chan-x", channelName: "My X" });
-  assert.deepEqual(result.channels[1], { network: "LinkedIn", channelId: "chan-li", channelName: "My LinkedIn" });
+  assert.deepEqual(result.channels[0], { network: "LinkedIn", channelId: "chan-li", channelName: "My LinkedIn" });
+  assert.deepEqual(result.channels[1], { network: "X", channelId: "chan-x", channelName: "My X" });
   assert.deepEqual(result.channels[2], { network: "Bluesky", channelId: "chan-bs", channelName: "My Bluesky" });
 
   assert.equal(result.posts.length, 2);
@@ -162,14 +144,15 @@ test("syncBufferScheduledPosts aggregates posts across accounts and links matchi
     if (body.query.includes("GetChannels")) {
       return new Response(JSON.stringify({
         data: {
-          channels: [{ id: "chan-x", name: "X", service: "twitter" }],
+          channels: [bufferChannel("chan-x", "X", "twitter")],
         },
       }), { status: 200 });
     }
-    if (body.query.includes("GetScheduledPosts")) {
+    if (body.query.includes("GetBufferQueue")) {
       return new Response(JSON.stringify({
         data: {
           posts: {
+            pageInfo: { hasNextPage: false, endCursor: null },
             edges: [
               {
                 node: {
@@ -232,7 +215,7 @@ test("syncBufferScheduledPosts survives a scheduled-post fetch error", async () 
     }
     if (body.query.includes("GetChannels")) {
       return new Response(JSON.stringify({
-        data: { channels: [{ id: "chan-1", name: "X", service: "twitter" }] },
+        data: { channels: [bufferChannel("chan-1", "X", "twitter")] },
       }), { status: 200 });
     }
     return new Response("Error", { status: 500 });
@@ -283,20 +266,18 @@ test("fetchNextChannelSlotsForAccount queries Buffer schedule and scheduled post
       return new Response(JSON.stringify({
         data: {
           channels: [
-            {
-              id: "chan-x",
-              name: "X",
-              service: "twitter",
+            bufferChannel("chan-x", "X", "twitter", "org-1", {
               postingSchedule: [{ day: "mon", times: ["14:00"], paused: false }],
-            },
+            }),
           ],
         },
       }), { status: 200 });
     }
-    if (body.query.includes("GetScheduledPosts")) {
+    if (body.query.includes("GetBufferQueue")) {
       return new Response(JSON.stringify({
         data: {
           posts: {
+            pageInfo: { hasNextPage: false, endCursor: null },
             edges: [
               {
                 node: {
@@ -325,41 +306,31 @@ test("fetchNextChannelSlotsForAccount queries Buffer schedule and scheduled post
   assert.deepEqual(fallbackSlots.X, { date: "2026-11-01", time: "14:14" });
 });
 
-test("fetchScheduledPostsForAccount caches default fetch results and invalidateBufferSyncCache clears cache", async () => {
-  const originalFetch = globalThis.fetch;
-  let callCount = 0;
-  globalThis.fetch = async (_url, init) => {
-    callCount += 1;
-    const body = JSON.parse(init?.body as string) as { query: string };
-    if (body.query.includes("organizations")) {
-      return new Response(JSON.stringify({
-        data: { account: { organizations: [{ id: "org-cache", name: "Cache Org" }] } },
-      }), { status: 200 });
-    }
-    if (body.query.includes("GetChannels")) {
-      return new Response(JSON.stringify({
-        data: { channels: [{ id: "chan-x", name: "X", service: "twitter" }] },
-      }), { status: 200 });
-    }
-    return new Response(JSON.stringify({ data: { posts: { edges: [] } } }), { status: 200 });
+test("the calendar reads only the confirmed channel even when it is in a later organization", async () => {
+  const calls: string[] = [];
+  const scope = {
+    id: "acc",
+    name: "Personal",
+    mappings: [{ account_id: "acc", network: "LinkedIn", buffer_channel_id: "target" }],
   };
-
-  try {
-    invalidateBufferSyncCache();
-    const first = await fetchScheduledPostsForAccount("cached-key", "Personal", "acc-cache");
-    assert.equal(first.channels.length, 1);
-    assert.equal(callCount, 3);
-
-    const second = await fetchScheduledPostsForAccount("cached-key", "Personal", "acc-cache");
-    assert.equal(second.channels.length, 1);
-    assert.equal(callCount, 3);
-
-    invalidateBufferSyncCache();
-    const third = await fetchScheduledPostsForAccount("cached-key", "Personal", "acc-cache");
-    assert.equal(third.channels.length, 1);
-    assert.equal(callCount, 6);
-  } finally {
-    globalThis.fetch = originalFetch;
-    invalidateBufferSyncCache();
-  }
+  const mockFetch: typeof fetch = async (_url, init) => {
+    const { query, variables } = JSON.parse(String(init?.body));
+    if (query.includes("organizations")) {
+      return Response.json({ data: { account: { organizations: [{ id: "first", name: "1" }, { id: "second", name: "2" }] } } });
+    }
+    const { organizationId } = variables.input;
+    if (query.includes("GetChannels")) {
+      const id = organizationId === "first" ? "other" : "target";
+      return Response.json({ data: { channels: [bufferChannel(id, id, "linkedin", organizationId)] } });
+    }
+    calls.push(organizationId);
+    assert.deepEqual(variables.input.filter.channelIds, ["target"]);
+    return Response.json({ data: { posts: { edges: [], pageInfo: { hasNextPage: false, endCursor: null } } } });
+  };
+  const batch = new BufferDirectoryBatch(mockFetch);
+  const verified = await fetchScheduledPostsForAccount("key", "Personal", "acc", mockFetch, scope, batch);
+  const noMapping = await fetchScheduledPostsForAccount("key", "Personal", "acc", mockFetch, { ...scope, mappings: [] }, batch);
+  assert.deepEqual(calls, ["second"]);
+  assert.equal(verified.channels[0]?.channelId, "target");
+  assert.deepEqual(noMapping.channels, []);
 });

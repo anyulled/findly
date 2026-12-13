@@ -2,6 +2,10 @@ import { detectTitleLanguage, type PostLanguage } from "./language";
 import { formatMadridDateTime } from "./madrid-time";
 import type { SocialNetwork } from "./social-validation";
 import { logger } from "./logger";
+import { BufferDirectoryBatch, resolveBufferDestination, type BufferAccountScope, type BufferChannelIdentity, type BufferPostingScheduleDay } from "./buffer-directory";
+import { readBufferQueue, type BufferQueuePost } from "./buffer-queue";
+
+export { mapServiceToNetwork } from "./buffer-directory";
 
 export interface BufferScheduledPostItem {
   id: string;
@@ -28,6 +32,7 @@ export interface BufferSyncAccount {
   id: string;
   name: string;
   apiKey: string | null;
+  ownerScope?: BufferAccountScope;
 }
 
 export interface BufferPostView {
@@ -42,12 +47,6 @@ export interface BufferPostView {
   status: "scheduled";
   bufferPostId: string;
   language: PostLanguage;
-}
-
-export interface BufferPostingScheduleDay {
-  day: string;
-  times: string[];
-  paused: boolean;
 }
 
 export interface BufferSlot {
@@ -103,168 +102,57 @@ export function computeNextSlotFromSchedule(
   return { date: fallback, time: defaultTime };
 }
 
-const BUFFER_API_URL = "https://api.buffer.com";
-
-export function mapServiceToNetwork(service: string): SocialNetwork | null {
-  const normalized = service.toLowerCase();
-  if (normalized === "twitter" || normalized === "x") return "X";
-  if (normalized === "linkedin") return "LinkedIn";
-  if (normalized === "bluesky") return "Bluesky";
-  return null;
+interface ResolvedCalendarChannel {
+  identity: BufferChannelIdentity;
+  postingSchedule: BufferPostingScheduleDay[];
 }
 
-async function queryBufferGraphql<T>(
-  apiKey: string,
-  query: string,
-  variables: Record<string, unknown> | undefined,
-  fetchImpl: typeof fetch,
-): Promise<T | null> {
-  try {
-    const response = await fetchImpl(BUFFER_API_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey.trim()}`,
-      },
-      body: JSON.stringify({ query, variables }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!response.ok) return null;
-    const body = (await response.json()) as { data?: T; errors?: unknown[] };
-    return body.errors?.length ? null : body.data ?? null;
-  } catch {
-    return null;
-  }
-}
+const NETWORKS = ["LinkedIn", "X", "Bluesky"] as const;
 
-interface AccountOrgData {
-  account?: {
-    organizations?: Array<{ id: string; name: string }>;
-  };
-}
-
-interface ChannelsData {
-  channels?: Array<{
-    id: string;
-    name: string;
-    service: string;
-    postingSchedule?: BufferPostingScheduleDay[];
-  }>;
-}
-
-interface PostsData {
-  posts?: {
-    edges?: Array<{
-      node: {
-        id: string;
-        text: string;
-        dueAt: string;
-        channelId: string;
-        status: string;
-      };
-    }>;
-  };
-}
-
-const BUFFER_SYNC_CACHE_TTL_MS = 60_000;
-const bufferAccountSyncCache = new Map<string, { expiresAt: number; result: BufferAccountSyncResult }>();
-
-export function invalidateBufferSyncCache(): void {
-  bufferAccountSyncCache.clear();
-}
-
-function readBufferSyncCache(accountId: string, apiKey: string, useCache: boolean): BufferAccountSyncResult | undefined {
-  if (!useCache) return undefined;
-  const cached = bufferAccountSyncCache.get(`${accountId}:${apiKey.trim()}`);
-  return cached && cached.expiresAt > Date.now() ? cached.result : undefined;
-}
-
-function writeBufferSyncCache(accountId: string, apiKey: string, result: BufferAccountSyncResult, useCache: boolean): void {
-  if (!useCache) return;
-  bufferAccountSyncCache.set(`${accountId}:${apiKey.trim()}`, {
-    expiresAt: Date.now() + BUFFER_SYNC_CACHE_TTL_MS,
-    result,
+async function resolveCalendarChannels(apiKey: string, scope: BufferAccountScope, batch: BufferDirectoryBatch) {
+  const directory = await batch.read(apiKey);
+  return (scope.networks ?? NETWORKS).flatMap((network) => {
+    const destination = resolveBufferDestination(directory, scope, network);
+    const resolved = destination.status === "resolved" && destination.channel
+      ? directory.byId.get(destination.channel.id)
+      : undefined;
+    return resolved ? [resolved] : [];
   });
 }
 
-function mapDiscoveredChannels(rawChannels: Array<{ id: string; name: string; service: string }>) {
-  const channels: BufferDiscoveredChannel[] = [];
-  const channelNetworkMap = new Map<string, SocialNetwork>();
-  for (const c of rawChannels) {
-    const network = mapServiceToNetwork(c.service);
-    if (!network) continue;
-    channelNetworkMap.set(c.id, network);
-    channels.push({ network, channelId: c.id, channelName: c.name });
+async function readScheduledChannels(
+  apiKey: string,
+  channels: ResolvedCalendarChannel[],
+  fetchImpl: typeof fetch,
+) {
+  const byOrg = new Map<string, string[]>();
+  for (const { identity } of channels) {
+    const ids = byOrg.get(identity.organizationId) ?? [];
+    ids.push(identity.id);
+    byOrg.set(identity.organizationId, ids);
   }
-  return { channels, channelNetworkMap };
+  return (await Promise.all([...byOrg].map(([organizationId, channelIds]) =>
+    readBufferQueue(apiKey, organizationId, { channelIds, status: ["scheduled"] }, fetchImpl)
+  ))).flat();
 }
 
-function mapDiscoveredPosts(
-  edges: Array<{ node: { id: string; text: string; dueAt: string; channelId: string; status: string } }>,
-  channelNetworkMap: Map<string, SocialNetwork>,
+function scheduledItem(
+  post: BufferQueuePost,
   accountName: string,
   accountId: string,
+  channels: Map<string, SocialNetwork>,
 ): BufferScheduledPostItem[] {
-  const posts: BufferScheduledPostItem[] = [];
-  for (const edge of edges) {
-    const node = edge.node;
-    if (!node?.id || !node.text || !node.dueAt) continue;
-    const network = channelNetworkMap.get(node.channelId);
-    if (!network) continue;
-    posts.push({
-      id: node.id,
-      bufferPostId: node.id,
-      accountName,
-      accountId,
-      network,
-      text: node.text,
-      dueAt: node.dueAt,
-    });
-  }
-  return posts;
-}
-
-function fetchBufferOrganizations(apiKey: string, fetchImpl: typeof fetch) {
-  return queryBufferGraphql<AccountOrgData>(
-    apiKey,
-    "query { account { organizations { id name } } }",
-    undefined,
-    fetchImpl,
-  );
-}
-
-function fetchBufferChannels(apiKey: string, organizationId: string, fetchImpl: typeof fetch) {
-  return queryBufferGraphql<ChannelsData>(
-    apiKey,
-    `query GetChannels($input: ChannelsInput!) {
-      channels(input: $input) { id name service }
-    }`,
-    { input: { organizationId } },
-    fetchImpl,
-  );
-}
-
-export async function discoverBufferChannel(
-  apiKey: string,
-  network: SocialNetwork,
-  fetchImpl: typeof fetch = fetch,
-): Promise<string> {
-  const unavailable = "No se pudieron consultar los canales de Buffer. Inténtalo de nuevo.";
-  const organizations = (await fetchBufferOrganizations(apiKey, fetchImpl))?.account?.organizations;
-  if (!organizations) throw new Error(unavailable);
-
-  const results = await Promise.all(organizations.map(({ id }) => fetchBufferChannels(apiKey, id, fetchImpl)));
-  const matches = new Set<string>();
-  for (const result of results) {
-    if (!result?.channels) throw new Error(unavailable);
-    for (const channel of result.channels) {
-      if (mapServiceToNetwork(channel.service) === network) matches.add(channel.id);
-    }
-  }
-
-  if (matches.size === 0) throw new Error(`Conecta un canal de ${network} en Buffer para esta cuenta y vuelve a intentarlo.`);
-  if (matches.size > 1) throw new Error(`Hay varios canales de ${network} en Buffer para esta cuenta. Indica el canal de destino en Cuentas.`);
-  return [...matches][0];
+  const network = channels.get(post.channelId);
+  if (!post.dueAt || !network || post.status !== "scheduled") return [];
+  return [{
+    id: post.id,
+    bufferPostId: post.id,
+    text: post.text,
+    dueAt: post.dueAt,
+    network,
+    accountName,
+    accountId,
+  }];
 }
 
 export async function fetchScheduledPostsForAccount(
@@ -272,45 +160,19 @@ export async function fetchScheduledPostsForAccount(
   accountName: string,
   accountId: string,
   fetchImpl: typeof fetch = fetch,
+  scope: BufferAccountScope = { id: accountId, name: accountName, mappings: [] },
+  batch = new BufferDirectoryBatch(fetchImpl),
 ): Promise<BufferAccountSyncResult> {
   if (!apiKey?.trim()) return { posts: [], channels: [] };
-
-  const useCache = fetchImpl === fetch;
-  const cached = readBufferSyncCache(accountId, apiKey, useCache);
-  if (cached) return cached;
-
-  const orgData = await fetchBufferOrganizations(apiKey, fetchImpl);
-  const orgId = orgData?.account?.organizations?.[0]?.id;
-  if (!orgId) return { posts: [], channels: [] };
-
-  const [channelsData, postsData] = await Promise.all([
-    fetchBufferChannels(apiKey, orgId, fetchImpl),
-    queryBufferGraphql<PostsData>(
-      apiKey,
-      `query GetScheduledPosts($input: PostsInput!) {
-      posts(first: 50, input: $input) {
-        edges {
-          node {
-            id
-            text
-            dueAt
-            channelId
-            status
-          }
-        }
-      }
-    }`,
-      { input: { organizationId: orgId, filter: { status: ["scheduled"] } } },
-      fetchImpl,
-    ),
-  ]);
-
-  const { channels, channelNetworkMap } = mapDiscoveredChannels(channelsData?.channels ?? []);
-  const posts = mapDiscoveredPosts(postsData?.posts?.edges ?? [], channelNetworkMap, accountName, accountId);
-
-  const result = { posts, channels };
-  writeBufferSyncCache(accountId, apiKey, result, useCache);
-  return result;
+  const resolved = await resolveCalendarChannels(apiKey, scope, batch);
+  const items = await readScheduledChannels(apiKey, resolved, fetchImpl);
+  const networkById = new Map(resolved.map(({ identity }) => [identity.id, identity.network]));
+  return {
+    posts: items.flatMap((post) => scheduledItem(post, accountName, accountId, networkById)),
+    channels: resolved.map(({ identity }) => ({
+      network: identity.network, channelId: identity.id, channelName: identity.name,
+    })),
+  };
 }
 
 export async function syncBufferScheduledPosts(
@@ -320,6 +182,7 @@ export async function syncBufferScheduledPosts(
   fetchImpl: typeof fetch = fetch,
 ): Promise<BufferPostView[]> {
   const resultPosts: BufferPostView[] = [];
+  const batch = new BufferDirectoryBatch(fetchImpl);
   const syncedAccounts = await Promise.all(
     accounts.map(async (account) => {
       if (!account.apiKey?.trim()) return null;
@@ -329,6 +192,8 @@ export async function syncBufferScheduledPosts(
           account.name,
           account.id,
           fetchImpl,
+          account.ownerScope,
+          batch,
         );
       } catch (error) {
         logger.warn("Failed to fetch scheduled posts for account during Buffer sync", { accountId: account.id, accountName: account.name }, error);
@@ -368,77 +233,30 @@ export async function syncBufferScheduledPosts(
   return resultPosts;
 }
 
-function recordChannelSchedules(
-  channels: ChannelsData["channels"] | undefined,
-  schedulesByNetwork: Map<SocialNetwork, BufferPostingScheduleDay[]>,
-): Map<string, SocialNetwork> {
-  const channelNetworkMap = new Map<string, SocialNetwork>();
-  for (const chan of channels ?? []) {
-    const net = mapServiceToNetwork(chan.service);
-    if (!net) continue;
-    channelNetworkMap.set(chan.id, net);
-    if (chan.postingSchedule) schedulesByNetwork.set(net, chan.postingSchedule);
-  }
-  return channelNetworkMap;
-}
-
-function recordOccupiedPostSlots(
-  edges: NonNullable<PostsData["posts"]>["edges"] | undefined,
-  channelNetworkMap: Map<string, SocialNetwork>,
-  occupiedByNetwork: Record<SocialNetwork, Set<string>>,
-): void {
-  for (const edge of edges ?? []) {
-    const node = edge.node;
-    const net = node?.channelId ? channelNetworkMap.get(node.channelId) : undefined;
-    if (!net || !node?.dueAt) continue;
-    const dt = formatMadridDateTime(node.dueAt);
-    occupiedByNetwork[net].add(`${dt.date}T${dt.time}`);
-  }
-}
-
 async function loadBufferSchedulesAndOccupied(
   apiKey: string,
   fetchImpl: typeof fetch,
   occupiedByNetwork: Record<SocialNetwork, Set<string>>,
   schedulesByNetwork: Map<SocialNetwork, BufferPostingScheduleDay[]>,
+  scope: BufferAccountScope,
 ): Promise<void> {
-  const orgData = await queryBufferGraphql<AccountOrgData>(
-    apiKey,
-    "query { account { organizations { id name } } }",
-    undefined,
-    fetchImpl,
-  );
-  const orgId = orgData?.account?.organizations?.[0]?.id;
-  if (!orgId) return;
-
-  const [channelsData, postsData] = await Promise.all([
-    queryBufferGraphql<ChannelsData>(
-      apiKey,
-      `query GetChannelsWithSchedule($input: ChannelsInput!) {
-        channels(input: $input) {
-          id
-          name
-          service
-          postingSchedule { day times paused }
-        }
-      }`,
-      { input: { organizationId: orgId } },
-      fetchImpl,
-    ),
-    queryBufferGraphql<PostsData>(
-      apiKey,
-      `query GetScheduledPosts($input: PostsInput!) {
-        posts(first: 50, input: $input) {
-          edges { node { id text dueAt channelId status } }
-        }
-      }`,
-      { input: { organizationId: orgId, filter: { status: ["scheduled"] } } },
-      fetchImpl,
-    ),
-  ]);
-
-  const channelNetworkMap = recordChannelSchedules(channelsData?.channels, schedulesByNetwork);
-  recordOccupiedPostSlots(postsData?.posts?.edges, channelNetworkMap, occupiedByNetwork);
+  try {
+    const channels = await resolveCalendarChannels(apiKey, scope, new BufferDirectoryBatch(fetchImpl));
+    const scheduled = await readScheduledChannels(apiKey, channels, fetchImpl);
+    const networkById = new Map(channels.map(({ identity }) => [identity.id, identity.network]));
+    for (const { identity, postingSchedule } of channels) {
+      schedulesByNetwork.set(identity.network, postingSchedule);
+    }
+    for (const post of scheduled) {
+      const network = networkById.get(post.channelId);
+      if (!network || !post.dueAt) continue;
+      const { date, time } = formatMadridDateTime(post.dueAt);
+      occupiedByNetwork[network].add(`${date}T${time}`);
+    }
+  } catch {
+    // Draft suggestions retain their standard times when Buffer cannot be read.
+    logger.warn("Buffer queue unavailable for draft time suggestions", { accountId: scope.id });
+  }
 }
 
 export async function fetchNextChannelSlotsForAccount(
@@ -447,6 +265,7 @@ export async function fetchNextChannelSlotsForAccount(
   existingOccupiedByNetwork: Partial<Record<SocialNetwork, Set<string>>> = {},
   fetchImpl: typeof fetch = fetch,
   now: Date = new Date(),
+  scope: BufferAccountScope = { id: "", name: "", mappings: [] },
 ): Promise<Record<SocialNetwork, BufferSlot>> {
   const schedulesByNetwork = new Map<SocialNetwork, BufferPostingScheduleDay[]>();
   const occupiedByNetwork: Record<SocialNetwork, Set<string>> = {
@@ -456,7 +275,7 @@ export async function fetchNextChannelSlotsForAccount(
   };
 
   if (apiKey?.trim()) {
-    await loadBufferSchedulesAndOccupied(apiKey.trim(), fetchImpl, occupiedByNetwork, schedulesByNetwork);
+    await loadBufferSchedulesAndOccupied(apiKey.trim(), fetchImpl, occupiedByNetwork, schedulesByNetwork, scope);
   }
 
   const result = {} as Record<SocialNetwork, BufferSlot>;

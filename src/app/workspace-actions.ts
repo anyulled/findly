@@ -7,13 +7,16 @@ import { detectTitleLanguage, type PostLanguage } from "@/lib/language";
 import { generateSocialPostOrFallback } from "@/lib/groq";
 import { generateLumaEventDrafts } from "@/lib/luma-drafts";
 import { createSupabaseDraftRepository } from "@/lib/draft-repository";
-import { approveAndSchedulePost, schedulePostWithSupabase, type PostPublishingOutcome } from "@/lib/post-publishing";
+import { approveAndSchedulePost, bufferChannelNeedsReview, retryPostWithSupabase, type PostPublishingOutcome } from "@/lib/post-publishing";
 import { MANAGED_ACCOUNTS, managedAccount } from "@/lib/managed-accounts";
 import { bufferCredentialForAccount } from "@/lib/buffer-account-credentials";
 import { sourceForEventUrl } from "@/lib/event-source";
 import { extractUserProfile, type UserProfile } from "@/lib/user-profile";
 import { validateSource, type SourceInput, type SourceType } from "@/lib/source-validation";
-import { invalidateBufferSyncCache, syncBufferScheduledPosts } from "@/lib/buffer-sync";
+import { syncBufferScheduledPosts } from "@/lib/buffer-sync";
+import { BUFFER_DIRECTORY_UNAVAILABLE, BufferDirectoryBatch, resolveBufferDestination, type BufferAccountDirectory } from "@/lib/buffer-directory";
+import { BUFFER_MAPPING_COLUMNS, bufferAccountScope, loadBufferAccount } from "@/lib/buffer-destinations";
+import { findBufferDispatchMatches, type BufferDispatchTarget } from "@/lib/buffer-queue";
 import { isOwnerEmailAuthorized } from "@/lib/sync-request-auth";
 import { isSubstackUrl, packLocationAndImage, unpackLocationAndImage } from "@/lib/substack";
 import { fetchOpenGraphImage } from "@/lib/opengraph";
@@ -28,6 +31,7 @@ import { fetchNetworkPrompts, validateNetworkPrompt, type NetworkPrompts } from 
 import { fetchApprovedStyleExamples } from "@/lib/style-examples";
 import type { LLMAttemptHandler } from "@/lib/llm-provider";
 
+export type { BufferAccountDirectory, BufferDestination } from "@/lib/buffer-directory";
 export type { UserProfile } from "@/lib/user-profile";
 export type { SourceInput, SourceType } from "@/lib/source-validation";
 
@@ -74,6 +78,7 @@ export type PostView = {
   text: string;
   status: "review" | "approved" | "scheduling" | "scheduled" | "published" | "failed" | "needs_reconciliation" | "discarded";
   lastError?: string | null;
+  bufferChannelNeedsReview?: boolean;
   bufferPostId?: string | null;
   generationOrigin?: "groq" | "openai" | "fallback" | null;
   generationErrorCode?: string | null;
@@ -202,6 +207,7 @@ function mapPostRowToView(
     text: row.content,
     status: row.status as PostView["status"],
     lastError: row.last_error,
+    bufferChannelNeedsReview: bufferChannelNeedsReview(row.last_error),
     bufferPostId: row.buffer_post_id,
     generationOrigin: row.generation_origin,
     generationErrorCode: row.generation_error_code,
@@ -262,7 +268,7 @@ export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
       supabase.from("app_settings").select("value").eq("key", "publishing_mode").maybeSingle(),
       supabase.from("sources").select("id,name,source_type,feed_url,enabled").is("archived_at", null).order("created_at"),
       supabase.from("source_accounts").select("source_id,account_id,networks"),
-      supabase.from("account_buffer_channels").select("account_id,network,buffer_channel_id"),
+      supabase.from("account_buffer_channels").select(BUFFER_MAPPING_COLUMNS).eq("owner_id", ownerId),
       supabase.from("style_examples").select("account_id"),
       fetchNetworkPrompts(supabase, ownerId, rows.map(({ id }) => id)),
     ]);
@@ -345,11 +351,16 @@ export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
     const existingBufferPostIds = new Set(
       posts.map((p) => p.bufferPostId).filter((id): id is string => Boolean(id)),
     );
-    const syncAccounts = accountsWithChannels.map((acc) => ({
-      id: acc.id ?? "",
-      name: acc.name,
-      apiKey: bufferCredentialForAccount(acc.name).apiKey,
-    }));
+    const syncAccounts = accountsWithChannels.flatMap((account) => {
+      const apiKey = bufferCredentialForAccount(account.name).apiKey;
+      if (!apiKey || !account.id || !account.enabled) return [];
+      return [{
+        id: account.id,
+        name: account.name,
+        apiKey,
+        ownerScope: bufferAccountScope(account.id, account.name, apiKey, channelResult.data ?? [], account.networks),
+      }];
+    });
     const bufferScheduledPosts = await syncBufferScheduledPosts(
       syncAccounts,
       events,
@@ -658,7 +669,6 @@ export async function approvePost(
       }
     }
     const outcome = await approveAndSchedulePost(postId, content, supabase, ownerId);
-    invalidateBufferSyncCache();
     return outcome;
   } catch (caught) {
     logger.error("Failed to approve post", { postId }, caught);
@@ -795,8 +805,7 @@ export async function retryFailedPost(postId: string): Promise<ApprovePostResult
   try {
     const { supabase, ownerId } = await authorizedClient();
     if (!/^[0-9a-f-]{36}$/i.test(postId)) return { kind: "error", message: "Solicitud de publicación no válida." };
-    const outcome = await schedulePostWithSupabase(postId, supabase, ownerId);
-    invalidateBufferSyncCache();
+    const outcome = await retryPostWithSupabase(postId, supabase, ownerId);
     return outcome;
   } catch (caught) {
     logger.error("Failed to retry post", { postId }, caught);
@@ -804,55 +813,109 @@ export async function retryFailedPost(postId: string): Promise<ApprovePostResult
   }
 }
 
+async function loadReconciliationQueue(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  ownerId: string,
+  postId: string,
+  allowActive: boolean,
+) {
+  if (!/^[0-9a-f-]{36}$/i.test(postId)) throw new UserFacingError("Solicitud de publicación no válida.");
+  const { data: post, error } = await supabase.from("posts")
+    .select("account_id,content,status,scheduling_buffer_channel_id,scheduling_buffer_organization_id,scheduling_buffer_due_at,scheduling_buffer_started_at")
+    .eq("owner_id", ownerId).eq("id", postId).maybeSingle();
+  if (error || !post) throw new UserFacingError("No se pudo cargar la publicación para conciliarla.");
+  if (post.status !== "needs_reconciliation" && !(allowActive && post.status === "scheduling")) {
+    throw new UserFacingError("La publicación no está pendiente de conciliación.");
+  }
+  const target: BufferDispatchTarget = post;
+  // Older attempts have no target snapshot. Preserve the existing manual
+  // reconciliation based on what the owner can verify in Buffer directly.
+  if (!target.scheduling_buffer_started_at) return null;
+  const { apiKey } = await loadBufferAccount(supabase, ownerId, post.account_id);
+  if (!apiKey) throw new UserFacingError("Falta configurar la credencial de Buffer para comprobar la cola.");
+  return findBufferDispatchMatches(apiKey, target, post.content);
+}
+
 export async function reconcileScheduledPost(postId: string, bufferPostId: string): Promise<ActionOutcome> {
   return runVoidAction("reconcileScheduledPost", async () => {
     const { supabase, ownerId } = await authorizedClient();
-    if (!/^[0-9a-f-]{36}$/i.test(postId)) throw new UserFacingError("Solicitud de publicación no válida.");
-    const normalizedId = bufferPostId.trim();
+    const normalizedId = typeof bufferPostId === "string" ? bufferPostId.trim() : "";
     if (!normalizedId || normalizedId.length > 200) throw new UserFacingError("Introduce el ID del post confirmado en Buffer.");
+    const matches = await loadReconciliationQueue(supabase, ownerId, postId, true);
+    if (matches && !matches.some((match) => match.id === normalizedId && match.exact)) {
+      throw new UserFacingError("Ese ID no coincide con la publicación de Findly en el canal original de Buffer.");
+    }
     const { error } = await supabase.rpc("reconcile_post_scheduled", {
       p_post_id: postId,
       p_buffer_post_id: normalizedId,
       p_owner_id: ownerId,
     });
     if (error) throw new UserFacingError("No se pudo confirmar la programación conciliada.");
-  }, { defaultErrorMessage: "No se pudo confirmar la programación conciliada." });
+  }, { defaultErrorMessage: "No se pudo confirmar la publicación en la cola original de Buffer." });
 }
 
 export async function confirmPostMissingFromBuffer(postId: string): Promise<ActionOutcome> {
   return runVoidAction("confirmPostMissingFromBuffer", async () => {
     const { supabase, ownerId } = await authorizedClient();
-    if (!/^[0-9a-f-]{36}$/i.test(postId)) throw new UserFacingError("Solicitud de publicación no válida.");
+    const matches = await loadReconciliationQueue(supabase, ownerId, postId, false);
+    if (matches?.length) {
+      throw new UserFacingError("Hay una posible coincidencia en el canal original de Buffer. Verifica la publicación antes de reintentar.");
+    }
     const { error } = await supabase.rpc("reconcile_post_missing", {
       p_post_id: postId,
       p_owner_id: ownerId,
     });
     if (error) throw new UserFacingError("No se pudo guardar la conciliación de ausencia.");
-  }, { defaultErrorMessage: "No se pudo guardar la conciliación de ausencia." });
+  }, { defaultErrorMessage: "No se pudo confirmar la ausencia en la cola original de Buffer." });
+}
+
+export async function listBufferChannels(accountId: string): Promise<ActionResult<BufferAccountDirectory>> {
+  return runAction("listBufferChannels", async () => {
+    const { supabase, ownerId } = await authorizedClient();
+    if (!/^[0-9a-f-]{36}$/i.test(accountId)) throw new UserFacingError("La cuenta no es válida.");
+    const { apiKey, scope, networks } = await loadBufferAccount(supabase, ownerId, accountId);
+    if (!apiKey) throw new UserFacingError("Falta configurar la credencial de Buffer para esta cuenta.");
+    const directory = await new BufferDirectoryBatch().read(apiKey);
+    return {
+      destinations: Object.fromEntries(networks.map((network) => [
+        network,
+        resolveBufferDestination(directory, scope, network),
+      ])),
+    };
+  }, { defaultErrorMessage: BUFFER_DIRECTORY_UNAVAILABLE });
 }
 
 export async function saveBufferChannel(accountId: string, network: SocialNetwork, bufferChannelId: string): Promise<ActionOutcome> {
   return runVoidAction("saveBufferChannel", async () => {
     const { supabase, ownerId } = await authorizedClient();
-    if (!/^[0-9a-f-]{36}$/i.test(accountId) || !NETWORKS.includes(network)) throw new UserFacingError("La cuenta o red no es válida.");
+    if (!/^[0-9a-f-]{36}$/i.test(accountId) || !NETWORKS.includes(network) || typeof bufferChannelId !== "string") {
+      throw new UserFacingError("La cuenta o red no es válida.");
+    }
     const channelId = bufferChannelId.trim();
     if (channelId.length > 200) throw new UserFacingError("El ID del canal de Buffer no puede superar 200 caracteres.");
+    const { apiKey, scope, networks } = await loadBufferAccount(supabase, ownerId, accountId);
+    if (!networks.includes(network)) throw new UserFacingError("Esta red no está habilitada para la cuenta.");
     if (!channelId) {
       const { error } = await supabase.from("account_buffer_channels").delete()
         .eq("owner_id", ownerId).eq("account_id", accountId).eq("network", network);
       if (error) throw new UserFacingError("No se pudo eliminar el ID del canal de Buffer.");
-      invalidateBufferSyncCache();
       return;
     }
+    if (!apiKey) throw new UserFacingError("Falta configurar la credencial de Buffer para esta cuenta.");
+    const directory = await new BufferDirectoryBatch().read(apiKey);
+    const destination = resolveBufferDestination(directory, scope, network);
+    const channel = destination.candidates.find(({ id }) => id === channelId);
+    if (!channel) throw new UserFacingError("El canal seleccionado ya no está disponible para esta cuenta y red. Actualiza los canales.");
     const { error } = await supabase.from("account_buffer_channels").upsert({
       owner_id: ownerId,
       account_id: accountId,
       network,
-      buffer_channel_id: channelId,
+      buffer_channel_id: channel.id,
+      buffer_organization_id: channel.organizationId,
+      buffer_service_id: channel.serviceId,
     }, { onConflict: "owner_id,account_id,network" });
     if (error) throw new UserFacingError("No se pudo guardar el ID del canal de Buffer.");
-    invalidateBufferSyncCache();
-  }, { defaultErrorMessage: "No se pudo guardar el ID del canal de Buffer." });
+  }, { defaultErrorMessage: "No se pudo verificar el canal de Buffer. Actualiza los canales e inténtalo de nuevo." });
 }
 
 export async function updateAccountVoice(accountId: string, prompt: string): Promise<ActionOutcome> {

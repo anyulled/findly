@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { bufferDirectoryResponse } from "./helpers/buffer-fixtures";
 import { dispatchApprovedPosts, dispatchApprovedPostsWithSupabase, hasDispatchFailures, recordDispatchBatch } from "../src/lib/approved-dispatch";
 import type { PostPublishingOutcome } from "../src/lib/post-publishing";
 
@@ -71,7 +72,7 @@ test("database recovery uses persisted owner and event scope and schedules throu
           return { data: [...states].filter(([, state]) => state === "approved").map(([id]) => ({ id })), error: null };
         }
         const id = String(args.p_post_id);
-        if (name === "claim_post_for_scheduling") {
+        if (name === "claim_post_for_buffer_dispatch") {
           if (states.get(id) !== "approved") return { data: null, error: null };
           states.set(id, "scheduling");
           return { data: { id, attempt_id: `attempt-${id}`, account_id: "personal", network: "LinkedIn", due_at: "2099-11-07T12:00:00.000Z", content: id }, error: null };
@@ -82,11 +83,13 @@ test("database recovery uses persisted owner and event scope and schedules throu
       return { maybeSingle: execute, then: (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) => execute().then(resolve, reject) };
     },
     from(table: string) {
-      if (table === "accounts") return { select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { name: "Personal" }, error: null }) }) }) }) };
-      return { select: () => ({ eq: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { buffer_channel_id: "channel" }, error: null }) }) }) }) }) };
+      if (table === "accounts") return { select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { name: "Personal", networks: ["LinkedIn"] }, error: null }) }) }) }) };
+      return { select: () => ({ eq: async () => ({ data: [], error: null }) }) };
     },
   };
   const fetchImpl: typeof fetch = async (_url, request) => {
+    const directory = bufferDirectoryResponse(request);
+    if (directory) return directory;
     const body = JSON.parse(String(request?.body));
     const text = body.variables.input.text as string;
     sent.push(text);
@@ -125,7 +128,7 @@ test("overlapping recovery runs make only one Buffer request for an approved pos
           await bothListed;
           return { data: [{ id: "shared" }], error: null };
         }
-        if (name === "claim_post_for_scheduling") {
+        if (name === "claim_post_for_buffer_dispatch") {
           if (state !== "approved") return { data: null, error: null };
           state = "scheduling";
           return { data: { id: "shared", attempt_id: "attempt-shared", account_id: "personal", network: "LinkedIn", due_at: "2099-11-07T12:00:00.000Z", content: "hello" }, error: null };
@@ -136,11 +139,13 @@ test("overlapping recovery runs make only one Buffer request for an approved pos
       return { maybeSingle: execute, then: (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) => execute().then(resolve, reject) };
     },
     from(table: string) {
-      if (table === "accounts") return { select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { name: "Personal" }, error: null }) }) }) }) };
-      return { select: () => ({ eq: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { buffer_channel_id: "channel" }, error: null }) }) }) }) }) };
+      if (table === "accounts") return { select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { name: "Personal", networks: ["LinkedIn"] }, error: null }) }) }) }) };
+      return { select: () => ({ eq: async () => ({ data: [], error: null }) }) };
     },
   };
-  const fetchImpl: typeof fetch = async () => {
+  const fetchImpl: typeof fetch = async (_url, request) => {
+    const directory = bufferDirectoryResponse(request);
+    if (directory) return directory;
     requests += 1;
     return new Response(JSON.stringify({ data: { createPost: { __typename: "PostActionSuccess", post: { id: "buffer-id", text: "hello" } } } }));
   };

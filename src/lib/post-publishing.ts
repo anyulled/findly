@@ -7,8 +7,9 @@ import {
 } from "@/lib/buffer";
 import type { SocialNetwork } from "@/lib/social-validation";
 import { validatePost } from "@/lib/social-validation";
-import { discoverBufferChannel } from "@/lib/buffer-sync";
-import { bufferCredentialForAccount } from "@/lib/buffer-account-credentials";
+import { BufferDirectoryBatch, resolveBufferDestination, type BufferChannelIdentity } from "@/lib/buffer-directory";
+import { loadBufferAccount } from "@/lib/buffer-destinations";
+import { logger } from "@/lib/logger";
 import { isSubstackUrl, unpackLocationAndImage } from "@/lib/substack";
 import { fetchOpenGraphImage } from "@/lib/opengraph";
 
@@ -31,9 +32,10 @@ export interface PostContext {
 }
 
 export interface PostPublishingRepository {
-  claim(postId: string): Promise<PostToSchedule | null>;
-  accountName(accountId: string): Promise<string | null>;
-  bufferChannelId(accountId: string, network: SocialNetwork): Promise<string | null>;
+  claim(postId: string, retry: boolean): Promise<PostToSchedule | null>;
+  destination(accountId: string, network: SocialNetwork): Promise<{ channel: BufferChannelIdentity; apiKey: string }>;
+  recordTarget(post: PostToSchedule, channel: BufferChannelIdentity, dueAt?: string): Promise<void>;
+  refreshDestination?(apiKey: string): Promise<void>;
   postContext?(postId: string): Promise<PostContext | null>;
   markScheduled(postId: string, attemptId: string, bufferPostId: string): Promise<void>;
   markFailure(postId: string, attemptId: string, message: string, needsReconciliation: boolean): Promise<void>;
@@ -41,27 +43,11 @@ export interface PostPublishingRepository {
 
 export type PostPublishingOutcome =
   | { kind: "scheduled"; bufferPostId: string }
-  | { kind: "failed"; message: string }
+  | { kind: "failed"; message: string; channelNeedsReview?: boolean }
   | { kind: "needs_reconciliation"; message: string }
   | { kind: "not_claimed" };
 
 type SupabasePublisherClient = {
-  from(table: "accounts"): {
-    select(columns: "name"): {
-      eq(column: string, value: string): {
-        eq(column: string, value: string): { maybeSingle(): PromiseLike<DatabaseResult<{ name: string }>> };
-      };
-    };
-  };
-  from(table: "account_buffer_channels"): {
-    select(columns: "buffer_channel_id"): {
-      eq(column: string, value: string): {
-        eq(column: string, value: string): {
-          eq(column: string, value: string): { maybeSingle(): PromiseLike<DatabaseResult<{ buffer_channel_id: string }>> };
-        };
-      };
-    };
-  };
   from(table: "posts"): {
     select(columns: "event_id" | "event_id,custom_scheduled"): {
       eq(column: string, value: string): {
@@ -99,55 +85,61 @@ function isUncertain(error: unknown): boolean {
     (error instanceof BufferApiError && error.outcome === "unknown");
 }
 
+const CHANNEL_REVIEW_PREFIX = "Revisar canal de Buffer. ";
+
+export function bufferChannelNeedsReview(error: string | null | undefined): boolean {
+  return Boolean(error?.startsWith(CHANNEL_REVIEW_PREFIX) || (error && isChannelRejection(undefined, error)));
+}
+
+function isChannelRejection(code: string | undefined, message: string): boolean {
+  return code === "ChannelReconnectRequired" || /\bchannel\b.*\b(not found|disconnect(?:ed)?|not connected|does not exist|not accessible|rejected)\b/i.test(message);
+}
+
 export class SupabasePostPublishingRepository implements PostPublishingRepository {
-  private readonly discoveredChannels = new Map<string, string>();
+  private readonly directory: BufferDirectoryBatch;
 
   constructor(
     private readonly supabase: SupabasePublisherClient,
     private readonly ownerId: string,
     private readonly fetchImpl?: typeof fetch,
-  ) {}
+  ) {
+    this.directory = new BufferDirectoryBatch(fetchImpl);
+  }
 
-  async claim(postId: string): Promise<PostToSchedule | null> {
-    const { data, error } = await this.supabase.rpc("claim_post_for_scheduling", {
+  async claim(postId: string, retry: boolean): Promise<PostToSchedule | null> {
+    const { data, error } = await this.supabase.rpc("claim_post_for_buffer_dispatch", {
       p_post_id: postId,
       p_owner_id: this.ownerId,
+      p_retry: retry,
     }).maybeSingle();
     if (error) throw new Error(`No se pudo reservar la publicación: ${error.message}`);
     return data;
   }
 
-  async bufferChannelId(accountId: string, network: SocialNetwork): Promise<string | null> {
-    const { data, error } = await this.supabase.from("account_buffer_channels")
-      .select("buffer_channel_id")
-      .eq("owner_id", this.ownerId)
-      .eq("account_id", accountId)
-      .eq("network", network)
-      .maybeSingle();
-    if (error) throw new Error(`No se pudo cargar el canal de Buffer: ${error.message}`);
-    if (data?.buffer_channel_id) return data.buffer_channel_id;
-
-    const key = `${accountId}:${network}`;
-    const discovered = this.discoveredChannels.get(key);
-    if (discovered) return discovered;
-    const channelId = await discoverBufferChannel(await this.bufferApiKey(accountId), network, this.fetchImpl);
-    this.discoveredChannels.set(key, channelId);
-    return channelId;
+  async destination(accountId: string, network: SocialNetwork) {
+    const { apiKey, scope, networks } = await loadBufferAccount(this.supabase, this.ownerId, accountId);
+    if (!apiKey) throw new Error("Falta configurar la credencial de Buffer para esta cuenta.");
+    if (!networks.includes(network)) throw new Error("Esta red no está habilitada para la cuenta.");
+    const directory = await this.directory.read(apiKey);
+    const destination = resolveBufferDestination(directory, scope, network);
+    if (destination.status !== "resolved" || !destination.channel) throw new Error(destination.message ?? "No se encontró un canal compatible.");
+    return { channel: destination.channel, apiKey };
   }
 
-  async bufferApiKey(accountId: string): Promise<string> {
-    const name = await this.accountName(accountId);
-    if (!name) throw new Error("No se encontró la cuenta asociada a la publicación.");
-    const credential = bufferCredentialForAccount(name);
-    if (!credential.apiKey) throw new Error(`Falta configurar ${credential.environmentVariable ?? "la API key de Buffer"} para ${name}.`);
-    return credential.apiKey;
+  async refreshDestination(apiKey: string): Promise<void> {
+    await this.directory.read(apiKey, true);
   }
 
-  async accountName(accountId: string): Promise<string | null> {
-    const { data, error } = await this.supabase.from("accounts").select("name")
-      .eq("owner_id", this.ownerId).eq("id", accountId).maybeSingle();
-    if (error) throw new Error(`No se pudo cargar la cuenta de Buffer: ${error.message}`);
-    return data?.name ?? null;
+  async recordTarget(post: PostToSchedule, channel: BufferChannelIdentity, dueAt?: string): Promise<void> {
+    const { error } = await this.supabase.rpc("record_buffer_dispatch_target", {
+      p_post_id: post.id,
+      p_owner_id: this.ownerId,
+      p_attempt_id: post.attempt_id,
+      p_channel_id: channel.id,
+      p_organization_id: channel.organizationId,
+      p_due_at: dueAt ?? null,
+    });
+    if (error) throw new Error("No se pudo registrar el destino de Buffer para esta publicación.");
   }
 
   async postContext(postId: string): Promise<PostContext | null> {
@@ -218,21 +210,19 @@ function buildSchedulePayload(
   };
 }
 
-async function validatePostAndChannel(
+async function markChannelRejection(
   post: PostToSchedule,
   repository: PostPublishingRepository,
-): Promise<{ channelId: string; network: SocialNetwork } | { failure: string }> {
-  const network = networkFromDatabase(post.network);
-  if (!network) return { failure: "La red de la publicación no está admitida por Buffer." };
-  const validation = validatePost(network, post.content);
-  if (!validation.valid) return { failure: validation.message };
+  apiKey: string,
+): Promise<PostPublishingOutcome> {
+  const message = CHANNEL_REVIEW_PREFIX + "Buffer rechazó el canal de destino. Verifica la conexión y la identidad en Ajustes.";
   try {
-    const channelId = await repository.bufferChannelId(post.account_id, network);
-    if (!channelId) return { failure: `No se encontró un canal de ${network} en Buffer para esta cuenta.` };
-    return { channelId, network };
-  } catch (error) {
-    return { failure: errorMessage(error) };
+    await repository.refreshDestination?.(apiKey);
+  } catch {
+    logger.warn("Could not refresh the Buffer directory after a channel rejection", { postId: post.id });
   }
+  await repository.markFailure(post.id, post.attempt_id, message, false);
+  return { kind: "failed", message, channelNeedsReview: true };
 }
 
 async function dispatchClaimedPostToBuffer(
@@ -240,6 +230,7 @@ async function dispatchClaimedPostToBuffer(
   post: PostToSchedule,
   payload: { ok: true; input: ScheduleBufferPostInput },
   repository: PostPublishingRepository,
+  apiKey: string,
 ): Promise<PostPublishingOutcome> {
   let result: ScheduleBufferPostResult;
   try {
@@ -247,10 +238,14 @@ async function dispatchClaimedPostToBuffer(
   } catch (error) {
     const message = errorMessage(error);
     const needsReconciliation = isUncertain(error);
+    if (!needsReconciliation && error instanceof BufferApiError && isChannelRejection(error.code, message)) {
+      return markChannelRejection(post, repository, apiKey);
+    }
     await repository.markFailure(post.id, post.attempt_id, message, needsReconciliation);
     return { kind: needsReconciliation ? "needs_reconciliation" : "failed", message };
   }
   if (result.kind === "rejected") {
+    if (isChannelRejection(result.error.type, result.error.message)) return markChannelRejection(post, repository, apiKey);
     await repository.markFailure(post.id, post.attempt_id, result.error.message, false);
     return { kind: "failed", message: result.error.message };
   }
@@ -265,44 +260,66 @@ async function dispatchClaimedPostToBuffer(
   return { kind: "scheduled", bufferPostId: result.post.id };
 }
 
+async function failClaim(
+  post: PostToSchedule,
+  repository: PostPublishingRepository,
+  message: string,
+): Promise<Extract<PostPublishingOutcome, { kind: "failed" }>> {
+  await repository.markFailure(post.id, post.attempt_id, message, false);
+  return { kind: "failed", message };
+}
+
+async function prepareDispatch(
+  post: PostToSchedule,
+  repository: PostPublishingRepository,
+  network: SocialNetwork,
+) {
+  let destination: Awaited<ReturnType<PostPublishingRepository["destination"]>>;
+  try {
+    destination = await repository.destination(post.account_id, network);
+  } catch (error) {
+    const failure = await failClaim(post, repository, CHANNEL_REVIEW_PREFIX + errorMessage(error));
+    return { outcome: { ...failure, channelNeedsReview: true } };
+  }
+  const context = await repository.postContext?.(post.id).catch(() => {
+    logger.warn("Unable to load scheduling context for a Buffer post", { postId: post.id });
+    return null;
+  }) ?? null;
+  const payload = buildSchedulePayload(post, destination.channel.id, context);
+  if (!payload.ok) return { outcome: await failClaim(post, repository, payload.message) };
+  return { ...destination, payload };
+}
+
 export async function schedulePostWithBuffer(
   postId: string,
   repository: PostPublishingRepository,
-  createClient: (accountId: string) => Promise<BufferClient> | BufferClient,
+  createClient: (apiKey: string) => BufferClient,
+  retry = false,
 ): Promise<PostPublishingOutcome> {
-  const post = await repository.claim(postId);
+  const post = await repository.claim(postId, retry);
   if (!post) return { kind: "not_claimed" };
+  const network = networkFromDatabase(post.network);
+  if (!network) return failClaim(post, repository, "La red de la publicación no está admitida por Buffer.");
+  const validation = validatePost(network, post.content);
+  if (!validation.valid) return failClaim(post, repository, validation.message);
 
-  const check = await validatePostAndChannel(post, repository);
-  if ("failure" in check) {
-    await repository.markFailure(post.id, post.attempt_id, check.failure, false);
-    return { kind: "failed", message: check.failure };
-  }
-
-  const context = await repository.postContext?.(post.id).catch(() => null) ?? null;
-  const payload = buildSchedulePayload(post, check.channelId, context);
-  if (!payload.ok) {
-    await repository.markFailure(post.id, post.attempt_id, payload.message, false);
-    return { kind: "failed", message: payload.message };
-  }
-
+  const dispatch = await prepareDispatch(post, repository, network);
+  if (dispatch.outcome) return dispatch.outcome;
   let client: BufferClient;
   try {
-    client = await createClient(post.account_id);
+    client = createClient(dispatch.apiKey);
+    await repository.recordTarget(post, dispatch.channel, dispatch.payload.input.dueAt);
   } catch (error) {
-    const message = errorMessage(error);
-    await repository.markFailure(post.id, post.attempt_id, message, false);
-    return { kind: "failed", message };
+    return failClaim(post, repository, errorMessage(error));
   }
 
-  return dispatchClaimedPostToBuffer(client, post, payload, repository);
+  return dispatchClaimedPostToBuffer(client, post, dispatch.payload, repository, dispatch.apiKey);
 }
 
 export function createSupabasePostScheduler(supabase: unknown, ownerId: string, fetchImpl?: typeof fetch) {
   const repository = new SupabasePostPublishingRepository(supabase as SupabasePublisherClient, ownerId, fetchImpl);
-  return (postId: string) => schedulePostWithBuffer(postId, repository, async (accountId) =>
-    new BufferClient({ apiKey: await repository.bufferApiKey(accountId), fetchImpl }),
-  );
+  return (postId: string, retry = false) => schedulePostWithBuffer(postId, repository,
+    (apiKey) => new BufferClient({ apiKey, fetchImpl }), retry);
 }
 
 export async function schedulePostWithSupabase(
@@ -312,6 +329,10 @@ export async function schedulePostWithSupabase(
   fetchImpl?: typeof fetch,
 ): Promise<PostPublishingOutcome> {
   return createSupabasePostScheduler(supabase, ownerId, fetchImpl)(postId);
+}
+
+export function retryPostWithSupabase(postId: string, supabase: unknown, ownerId: string, fetchImpl?: typeof fetch) {
+  return createSupabasePostScheduler(supabase, ownerId, fetchImpl)(postId, true);
 }
 
 export async function approveAndSchedulePost(

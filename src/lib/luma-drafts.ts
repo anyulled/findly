@@ -7,6 +7,8 @@ import { buildStyleExampleSegments, type StyleExampleQueryContext } from "./styl
 import { isSubstackUrl, unpackLocationAndImage } from "./substack";
 import { fetchNextChannelSlotsForAccount } from "./buffer-sync";
 import { bufferCredentialForAccount } from "./buffer-account-credentials";
+import { bufferAccountScope } from "./buffer-destinations";
+import type { BufferChannelMapping } from "./buffer-directory";
 
 export type ImportedLumaEvent = {
   id: string;
@@ -62,6 +64,7 @@ export type LumaDraftRepository = {
   insertDrafts(rows: LumaDraftRow[]): Promise<number>;
   insertLLMLogs?(rows: LLMLogRow[]): Promise<void>;
   getPublishingMode?(ownerId: string): Promise<"review" | "automatic">;
+  listBufferMappings?(): Promise<BufferChannelMapping[] | null>;
   scheduleAutomaticPosts?(ownerId: string, eventId: string, accountIds: string[]): Promise<void>;
 };
 
@@ -129,13 +132,16 @@ export function createTrackingGenerator(
 
 async function resolveSubstackSlots(
   accounts: GenerationAccount[],
+  repository: LumaDraftRepository,
   now: Date,
 ): Promise<Record<string, { date: string; time: string }>> {
+  const mappings = repository.listBufferMappings ? await repository.listBufferMappings() : [];
   const slotByAccountNetwork: Record<string, { date: string; time: string }> = {};
   for (const account of accounts) {
     const networks = account.networks.filter((network): network is SocialNetwork => NETWORKS.includes(network));
-    const apiKey = bufferCredentialForAccount(account.name).apiKey;
-    const slots = await fetchNextChannelSlotsForAccount(apiKey, networks, {}, fetch, now);
+    const apiKey = mappings ? bufferCredentialForAccount(account.name).apiKey : null;
+    const scope = bufferAccountScope(account.id, account.name, apiKey ?? "", mappings ?? [], networks);
+    const slots = await fetchNextChannelSlotsForAccount(apiKey, networks, {}, fetch, now, scope);
     for (const network of networks) {
       slotByAccountNetwork[`${account.id}:${network}`] = slots[network];
     }
@@ -171,7 +177,7 @@ export async function generateLumaEventDrafts(
   const eventTime = formatMadridDateTime(event.starts_at);
   const { place } = unpackLocationAndImage(event.location);
   const slotByAccountNetwork = isSubstackUrl(event.event_url)
-    ? await resolveSubstackSlots(accounts, now)
+    ? await resolveSubstackSlots(accounts, repository, now)
     : {};
   const attemptLogs: LLMLogRow[] = [];
   const trackingGenerate = createTrackingGenerator(generate, event.owner_id, event.id, attemptLogs);

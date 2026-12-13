@@ -1,4 +1,7 @@
 const BUFFER_API_URL = "https://api.buffer.com";
+const GRAPHQL_REJECTION_CODES = new Set([
+  "UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "RATE_LIMIT_EXCEEDED", "GRAPHQL_VALIDATION_FAILED",
+]);
 const CREATE_SCHEDULED_POST = `
   mutation CreateScheduledPost($input: CreatePostInput!) {
     createPost(input: $input) {
@@ -229,9 +232,9 @@ export class BufferClient {
   }
 
   private async parseResponseEnvelope(response: Response): Promise<GraphQLEnvelope> {
-    if (response.status >= 500) {
+    if (response.status >= 500 || response.status === 408) {
       throw new BufferUncertainResultError(
-        "Buffer returned a server error. Reconcile the channel queue before retrying this post.",
+        "Buffer did not confirm the write. Reconcile the channel queue before retrying this post.",
         { httpStatus: response.status },
       );
     }
@@ -262,7 +265,7 @@ export class BufferClient {
     }
 
     if (errors.length > 0) {
-      const outcome = errors.some((error) => error.code === "UNEXPECTED") ? "unknown" : "rejected";
+      const outcome = errors.every(({ code }) => code && GRAPHQL_REJECTION_CODES.has(code)) ? "rejected" : "unknown";
       throw new BufferApiError({
         message: errors[0].message,
         code: errors[0].code,
