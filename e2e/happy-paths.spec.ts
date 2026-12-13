@@ -527,6 +527,10 @@ test("navigates to Revisiones tab, filters posts, approves single and batch, and
   await expect(page.getByText("Text for Alpha Bluesky failed")).toBeVisible();
   await expect(reviewsNav).toContainText("1");
 
+  // Move away from the toast stack so hover does not pause its dismissal.
+  await page.mouse.move(0, 0);
+  await expect(page.locator('[aria-label="Notificaciones"] [data-type="success"]')).toHaveCount(0, { timeout: 10000 });
+
   // Discard/remove the failed post
   page.once("dialog", (dialog) => {
     void dialog.accept();

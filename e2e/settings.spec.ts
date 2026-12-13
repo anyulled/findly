@@ -72,3 +72,11 @@ test("routes a failed post to the right account and network without resubmitting
   await expect(page.getByRole("button", { name: /^X Heredado/ })).toHaveAttribute("aria-pressed", "true");
   await expect(page).toHaveURL(/settings=accounts&account=acc-barcelona-jug&network=X/);
 });
+
+test("never substitutes another network when a saved link is unavailable", async ({ page }) => {
+  await page.goto("/workspace?settings=accounts&account=acc-barcelona-jug&network=Bluesky");
+  await expect(page.getByRole("alert")).toContainText("no está disponible");
+  await expect(page.getByLabel("Voz predeterminada de la cuenta")).toHaveCount(0);
+  await page.getByRole("button", { name: "Ver cuentas" }).click();
+  await expect(page.getByLabel("Voz predeterminada de la cuenta")).toBeVisible();
+});
