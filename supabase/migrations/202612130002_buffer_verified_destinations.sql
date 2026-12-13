@@ -12,6 +12,25 @@ alter table public.posts
   add column scheduling_buffer_due_at timestamptz,
   add column scheduling_buffer_started_at timestamptz;
 
+-- Every claim, including one made by a rolling-back client, starts without
+-- evidence from the previous attempt. Queue-based posts have no fixed due time.
+create function public.clear_buffer_dispatch_target()
+returns trigger language plpgsql security invoker set search_path = ''
+as $$
+begin
+  new.scheduling_buffer_channel_id := null;
+  new.scheduling_buffer_organization_id := null;
+  new.scheduling_buffer_due_at := null;
+  new.scheduling_buffer_started_at := null;
+  return new;
+end;
+$$;
+revoke all on function public.clear_buffer_dispatch_target() from public, anon, authenticated;
+create trigger clear_previous_buffer_dispatch_target
+before update of scheduling_attempt_id on public.posts
+for each row when (old.scheduling_attempt_id is distinct from new.scheduling_attempt_id)
+execute function public.clear_buffer_dispatch_target();
+
 -- Hold the owner row from status validation through the existing atomic claim.
 -- Distinguish an explicit retry from a worker racing with a failed dispatch.
 create function public.claim_post_for_buffer_dispatch(p_post_id uuid, p_owner_id uuid, p_retry boolean)
@@ -22,6 +41,7 @@ begin
   perform 1 from public.posts as post
   where post.id = p_post_id and post.owner_id = p_owner_id
     and ((select auth.uid()) = p_owner_id or current_user = 'service_role')
+    and p_retry is not null
     and post.status = case when p_retry then 'failed' else 'approved' end
   for update;
   if not found then return; end if;
@@ -36,6 +56,9 @@ create function public.record_buffer_dispatch_target(
 returns void language plpgsql security invoker set search_path = ''
 as $$
 begin
+  if nullif(btrim(p_channel_id), '') is null or nullif(btrim(p_organization_id), '') is null then
+    raise exception 'Missing Buffer destination';
+  end if;
   update public.posts
   set scheduling_buffer_channel_id = p_channel_id,
       scheduling_buffer_organization_id = p_organization_id,
@@ -43,7 +66,8 @@ begin
       scheduling_buffer_started_at = clock_timestamp()
   where id = p_post_id and owner_id = p_owner_id
     and ((select auth.uid()) = p_owner_id or current_user = 'service_role')
-    and status = 'scheduling' and scheduling_attempt_id = p_attempt_id;
+    and status = 'scheduling' and scheduling_attempt_id = p_attempt_id
+    and scheduling_buffer_started_at is null;
   if not found then raise exception 'Post is not held by this scheduling attempt'; end if;
 end;
 $$;
