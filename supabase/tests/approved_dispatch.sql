@@ -121,6 +121,20 @@ $$;
 rollback to target_test;
 do $$
 begin
+  update public.source_accounts set networks = array['X']
+    where source_id = '30000000-0000-4000-8000-000000000001';
+  if exists (select 1 from public.list_approved_posts_for_dispatch('11111111-1111-4111-8111-111111111111', null, 50)
+             where id = '50000000-0000-4000-8000-000000000002')
+     or exists (select 1 from public.claim_post_for_buffer_dispatch('50000000-0000-4000-8000-000000000002',
+                      '11111111-1111-4111-8111-111111111111', false)) then
+    raise exception 'Restricted source network was eligible for dispatch';
+  end if;
+  update public.source_accounts set networks = '{}'
+    where source_id = '30000000-0000-4000-8000-000000000001';
+  if not exists (select 1 from public.list_approved_posts_for_dispatch('11111111-1111-4111-8111-111111111111', null, 50)
+                 where id = '50000000-0000-4000-8000-000000000002') then
+    raise exception 'Empty source network list must inherit account networks';
+  end if;
   -- Simulate a removal after the approved list was read but before claiming.
   delete from public.source_accounts where source_id = '30000000-0000-4000-8000-000000000001'
     and account_id = '10000000-0000-4000-8000-000000000002';
