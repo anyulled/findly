@@ -72,7 +72,9 @@ begin
      or exists (select 1 from public.claim_post_for_buffer_dispatch('50000000-0000-4000-8000-000000000004', owner_key, true)) then
     raise exception 'Retry claimed a non-failed post';
   end if;
-  update public.posts set status = 'failed' where id = post_key;
+  update public.posts set status = 'failed', scheduling_buffer_channel_id = 'old',
+    scheduling_buffer_organization_id = 'previous', scheduling_buffer_due_at = now(),
+    scheduling_buffer_started_at = now() where id = post_key;
   if exists (select 1 from public.claim_post_for_buffer_dispatch(post_key, owner_key, false)) then
     raise exception 'Worker retried a failed post';
   end if;
@@ -80,6 +82,17 @@ begin
   if exists (select 1 from public.claim_post_for_buffer_dispatch(post_key, owner_key, true)) then
     raise exception 'Duplicate claim';
   end if;
+  if exists (select 1 from public.posts where id = post_key and
+    num_nonnulls(scheduling_buffer_channel_id, scheduling_buffer_organization_id,
+                 scheduling_buffer_due_at, scheduling_buffer_started_at) > 0) then
+    raise exception 'Previous dispatch evidence survived retry';
+  end if;
+  begin
+    perform public.record_buffer_dispatch_target(post_key, owner_key, attempt, ' ', 'org', null);
+    raise exception 'Empty target accepted';
+  exception when raise_exception then
+    if sqlerrm <> 'Missing Buffer destination' then raise; end if;
+  end;
   begin
     perform public.record_buffer_dispatch_target(post_key, owner_key, gen_random_uuid(), 'wrong', 'org', now());
     raise exception 'Stale attempt wrote a target';
@@ -93,6 +106,12 @@ begin
     if sqlerrm <> 'Post is not held by this scheduling attempt' then raise; end if;
   end;
   perform public.record_buffer_dispatch_target(post_key, owner_key, attempt, 'target', 'org', now());
+  begin
+    perform public.record_buffer_dispatch_target(post_key, owner_key, attempt, 'changed', 'org', null);
+    raise exception 'Target was overwritten';
+  exception when raise_exception then
+    if sqlerrm <> 'Post is not held by this scheduling attempt' then raise; end if;
+  end;
   if not exists (select 1 from public.posts where id = post_key and scheduling_buffer_channel_id = 'target'
                  and scheduling_buffer_organization_id = 'org' and scheduling_buffer_started_at is not null) then
     raise exception 'Missing dispatch target';
