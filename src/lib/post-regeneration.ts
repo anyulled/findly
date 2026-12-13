@@ -1,4 +1,5 @@
 import { validatePost, type SocialNetwork } from "./social-validation";
+import { resolveNetworkPrompt, type NetworkPrompts } from "./network-prompts";
 import type { PostLanguage } from "./language";
 import type { PostGenerationInput, GeneratedPost, LLMAttemptHandler } from "./llm-provider";
 import { generateSocialPostOrFallback } from "./groq";
@@ -23,6 +24,7 @@ export type PostRegenerationInput = {
     id: string;
     name: string;
     voicePrompt?: string | null;
+    networkPrompts?: NetworkPrompts;
     accountType?: string | null;
   };
   approvedExamples?: Array<{
@@ -56,7 +58,7 @@ export async function regeneratePostContent(
   const genInput: PostGenerationInput = {
     accountId: input.account.id,
     accountName: input.account.name,
-    accountVoice: input.account.voicePrompt ?? "",
+    accountVoice: resolveNetworkPrompt(input.account.voicePrompt, input.account.networkPrompts?.[input.post.network]).text,
     accountKind: input.account.accountType === "personal" ? "Cuenta personal" : undefined,
     network: input.post.network,
     language: input.post.language,

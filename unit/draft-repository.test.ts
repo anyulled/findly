@@ -10,6 +10,30 @@ function mockTable<T>(tableDef: unknown): SupabaseTableBuilder<T> {
   return tableDef as SupabaseTableBuilder<T>;
 }
 
+function mockNetworkPrompts<T>(
+  accountIds: string[],
+  data: { account_id: string; network: string; prompt: string }[],
+): SupabaseTableBuilder<T> {
+  return mockTable<T>({
+    select: (columns: string) => {
+      assert.equal(columns, "account_id,network,prompt");
+      return {
+        eq: (column: string, value: string) => {
+          assert.equal(column, "owner_id");
+          assert.equal(value, "owner-1");
+          return {
+            in: (column: string, values: string[]) => {
+              assert.equal(column, "account_id");
+              assert.deepEqual(values, accountIds);
+              return { data, error: null };
+            },
+          };
+        },
+      };
+    },
+  });
+}
+
 describe("draft-repository", () => {
   it("getPublishingMode queries app_settings and maps mode", async () => {
     const supabase: SupabaseClientLike = {
@@ -43,6 +67,12 @@ describe("draft-repository", () => {
   it("listLinkedAccounts queries accounts and source links", async () => {
     const supabase: SupabaseClientLike = {
       from<T>(table: string): SupabaseTableBuilder<T> {
+        if (table === "account_network_prompts") {
+          return mockNetworkPrompts<T>(["acc-1"], [
+            { account_id: "acc-1", network: "LinkedIn", prompt: "LinkedIn voice" },
+            { account_id: "acc-1", network: "X", prompt: "X voice" },
+          ]);
+        }
         if (table === "source_accounts") {
           return mockTable<T>({
             select() {
@@ -92,11 +122,13 @@ describe("draft-repository", () => {
     assert.equal(linked.length, 1);
     assert.equal(linked[0].id, "acc-1");
     assert.deepEqual(linked[0].networks, ["LinkedIn", "X"]);
+    assert.deepEqual(linked[0].networkPrompts, { LinkedIn: "LinkedIn voice", X: "X voice" });
   });
 
   it("listLinkedAccounts filters account networks according to source_accounts link", async () => {
     const supabase: SupabaseClientLike = {
       from<T>(table: string): SupabaseTableBuilder<T> {
+        if (table === "account_network_prompts") return mockNetworkPrompts<T>(["acc-1"], []);
         if (table === "source_accounts") {
           return mockTable<T>({
             select() {
@@ -150,6 +182,7 @@ describe("draft-repository", () => {
   it("uses persisted account selection for manual event generation and retries", async () => {
     const supabase: SupabaseClientLike = {
       from<T>(table: string): SupabaseTableBuilder<T> {
+        if (table === "account_network_prompts") return mockNetworkPrompts<T>(["acc-2"], []);
         assert.equal(table, "accounts");
         return mockTable<T>({ select: () => ({ eq: () => ({ eq: () => ({
           order: () => ({ data: [

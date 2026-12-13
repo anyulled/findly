@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { regeneratePostContent, buildRegeneratedPostUpdate, type PostRegenerationInput } from "../src/lib/post-regeneration";
-import type { GeneratedPost, LLMAttemptRecord } from "../src/lib/llm-provider";
+import { BUILT_IN_VOICE } from "../src/lib/network-prompts";
+import type { GeneratedPost, LLMAttemptRecord, PostGenerationInput } from "../src/lib/llm-provider";
 
 const sampleInput: PostRegenerationInput = {
   post: {
@@ -62,6 +63,22 @@ test("regeneratePostContent successfully generates with Groq provider", async ()
   assert.equal(result.generationOrigin, "groq");
   assert.equal(result.generationErrorCode, null);
   assert.equal(result.lastError, null);
+});
+
+test("regeneration selects the same voice for the destination and restores inheritance", async () => {
+  const account = { ...sampleInput.account, networkPrompts: { X: "Una observación breve.", LinkedIn: "Explica el contexto." } };
+  const generate = async (input: PostGenerationInput): Promise<GeneratedPost> => ({
+    text: input.accountVoice,
+    model: "test",
+    validation: { valid: true, count: 40, limit: 280, message: "" },
+  });
+  const forX = await regeneratePostContent({ ...sampleInput, account }, generate);
+  assert.equal(forX.text, "Una observación breve.");
+  const inherited = { ...account, networkPrompts: { LinkedIn: "Explica el contexto." } };
+  const forInheritedX = await regeneratePostContent({ ...sampleInput, account: inherited }, generate);
+  assert.equal(forInheritedX.text, sampleInput.account.voicePrompt);
+  const forBuiltIn = await regeneratePostContent({ ...sampleInput, account: { ...inherited, voicePrompt: "" } }, generate);
+  assert.equal(forBuiltIn.text, BUILT_IN_VOICE);
 });
 
 test("regeneratePostContent handles fallback generation and surfaces error code", async () => {
