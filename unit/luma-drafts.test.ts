@@ -318,7 +318,8 @@ test("toAttemptLogRow serializes full attempt record correctly", () => {
   });
 });
 
-test("generateLumaEventDrafts resolves slots for substack events", async () => {
+test("generateLumaEventDrafts resolves slots for substack events and isolates style examples by contentKind", async () => {
+  const seenKinds: Array<string | undefined> = [];
   const substackEvent: ImportedLumaEvent = {
     ...event,
     id: "sub-event-1",
@@ -330,7 +331,10 @@ test("generateLumaEventDrafts resolves slots for substack events", async () => {
       return [{ id: "acc-personal", name: "Personal", voice: "p", networks: ["LinkedIn"] }];
     },
     async listExistingReminders() { return []; },
-    async listApprovedExamples() { return []; },
+    async listApprovedExamples(_ownerId, _accountIds, context) {
+      seenKinds.push(context?.contentKind);
+      return [];
+    },
     async insertDrafts(rows) { inserted.push(...rows); return rows.length; },
   };
   const count = await generateLumaEventDrafts(
@@ -341,4 +345,12 @@ test("generateLumaEventDrafts resolves slots for substack events", async () => {
   );
   assert.equal(count, 1);
   assert.equal(inserted.length, 1);
+
+  await generateLumaEventDrafts(
+    event,
+    repository,
+    async () => ({ text: "Event post" }),
+    new Date("2029-12-01T00:00:00.000Z"),
+  );
+  assert.deepEqual(seenKinds, ["substack", "event"]);
 });

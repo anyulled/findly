@@ -4,6 +4,7 @@ import {
   buildStyleExampleSegments,
   DEFAULT_STYLE_EXAMPLES_PER_SEGMENT,
   fetchApprovedStyleExamples,
+  resolveStyleExampleContentKind,
   segmentStyleExamples,
   toApprovedStyleExample,
   type RawStyleExampleInput,
@@ -320,4 +321,71 @@ test("fetchApprovedStyleExamples returns empty array immediately when accountIds
   });
   assert.deepEqual(res2, []);
   assert.equal(called, false);
+});
+
+test("resolveStyleExampleContentKind classifies Substack URLs vs live event URLs", () => {
+  assert.equal(resolveStyleExampleContentKind("https://etsideusnondaretur.substack.com/p/unamuno"), "substack");
+  assert.equal(resolveStyleExampleContentKind("https://newsletter.example.com/api/v1/posts"), "substack");
+  assert.equal(resolveStyleExampleContentKind("https://lu.ma/bcn"), "event");
+  assert.equal(resolveStyleExampleContentKind("https://www.meetup.com/barcelonajug/events/1/"), "event");
+  assert.equal(resolveStyleExampleContentKind(null), "event");
+  assert.equal(resolveStyleExampleContentKind(undefined), "event");
+});
+
+test("fetchApprovedStyleExamples filters by contentKind when provided and omits filter otherwise", async () => {
+  type QueryRecord = { filters: Record<string, string> };
+  const queries: QueryRecord[] = [];
+  const rows = [
+    { account_id: "acc-1", network: "X", language: "es", content_kind: "event", content: "Meetup en Barcelona" },
+    { account_id: "acc-1", network: "X", language: "es", content_kind: "substack", content: "Nuevo episodio podcast" },
+  ];
+
+  const fakeSupabase: SupabaseStyleExamplesClient = {
+    from(table: string) {
+      assert.equal(table, "style_examples");
+      const filters: Record<string, string> = {};
+      const builder = {
+        select() { return builder; },
+        eq(col: string, val: string) {
+          filters[col] = val;
+          return builder;
+        },
+        order() { return builder; },
+        async limit(count: number) {
+          queries.push({ filters: { ...filters } });
+          const matched = rows.filter((row) =>
+            row.account_id === filters.account_id &&
+            row.network === filters.network &&
+            row.language === filters.language &&
+            (!filters.content_kind || row.content_kind === filters.content_kind),
+          ).slice(0, count);
+          return { data: matched, error: null };
+        },
+      };
+      return builder;
+    },
+  };
+
+  const substackOnly = await fetchApprovedStyleExamples(fakeSupabase, {
+    ownerId: "owner-1",
+    segments: [{ accountId: "acc-1", network: "X", language: "es" }],
+    contentKind: "substack",
+  });
+  assert.deepEqual(substackOnly.map((e) => e.text), ["Nuevo episodio podcast"]);
+  assert.equal(queries[0]?.filters.content_kind, "substack");
+
+  const eventOnly = await fetchApprovedStyleExamples(fakeSupabase, {
+    ownerId: "owner-1",
+    segments: [{ accountId: "acc-1", network: "X", language: "es" }],
+    contentKind: "event",
+  });
+  assert.deepEqual(eventOnly.map((e) => e.text), ["Meetup en Barcelona"]);
+  assert.equal(queries[1]?.filters.content_kind, "event");
+
+  const unfiltered = await fetchApprovedStyleExamples(fakeSupabase, {
+    ownerId: "owner-1",
+    segments: [{ accountId: "acc-1", network: "X", language: "es" }],
+  });
+  assert.equal(unfiltered.length, 2);
+  assert.equal(queries[2]?.filters.content_kind, undefined);
 });

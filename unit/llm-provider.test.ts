@@ -9,6 +9,7 @@ import {
   buildFallbackDraftText,
   isEligibleGroqChatModel,
   computeGroqModelCostScore,
+  isSmallGroqModelId,
   selectGroqCandidateModels,
   isReasoningModel,
   supportsLowReasoningEffort,
@@ -603,6 +604,37 @@ describe("LLMFallbackChain", () => {
       unpricedOrdered.map((m) => m.id),
       ["openai/gpt-oss-20b", "a-unknown-model", "z-unknown-model"],
     );
+  });
+
+  it("deprioritizes small 8B/9B Groq models behind larger models while honoring explicit GROQ_MODEL pins", async () => {
+    assert.equal(isSmallGroqModelId("llama-3.1-8b-instant"), true);
+    assert.equal(isSmallGroqModelId("gemma2-9b-it"), true);
+    assert.equal(isSmallGroqModelId("openai/gpt-oss-20b"), false);
+    assert.equal(isSmallGroqModelId("openai/gpt-oss-120b"), false);
+    assert.equal(isSmallGroqModelId("llama-3.3-70b-versatile"), false);
+    assert.equal(isSmallGroqModelId("qwen/qwen3.8-27b"), false);
+
+    const mixedModels: GroqModelEntry[] = [
+      { id: "llama-3.1-8b-instant", active: true, context_window: 131072, max_completion_tokens: 8192 },
+      { id: "gemma2-9b-it", active: true, context_window: 8192, max_completion_tokens: 8192 },
+      { id: "llama-3.3-70b-versatile", active: true, context_window: 131072, max_completion_tokens: 32768 },
+      { id: "openai/gpt-oss-20b", active: true, context_window: 131072, max_completion_tokens: 65536 },
+    ];
+    assert.deepEqual(
+      selectGroqCandidateModels(mixedModels).map((m) => m.id),
+      ["openai/gpt-oss-20b", "llama-3.3-70b-versatile", "llama-3.1-8b-instant"],
+    );
+
+    let selectedModel = "";
+    const chain = createDefaultLLMChain({ groqApiKey: "gsk-key", groqModel: "llama-3.1-8b-instant" });
+    await chain.generate(mockInput, async (url, init) => {
+      if (String(url) === GROQ_MODELS_URL) {
+        return Response.json({ data: mixedModels });
+      }
+      selectedModel = (JSON.parse(String(init?.body)) as { model: string }).model;
+      return jsonResponse("Pinned small model response");
+    });
+    assert.equal(selectedModel, "llama-3.1-8b-instant");
   });
 
   it("tries another Groq model on HTTP 429 before falling back to OpenAI", async () => {

@@ -230,18 +230,22 @@ describe("draft-repository", () => {
     assert.deepEqual(reminders[0], { accountId: "acc-1", network: "LinkedIn", leadDays: 14 });
   });
 
-  it("listApprovedExamples filters by valid networks and languages", async () => {
+  it("listApprovedExamples filters by valid networks, languages, and contentKind", async () => {
     const fakeRows = [
       { content: "Example 1", account_id: "acc-1", network: "X", language: "es" },
       { content: "Example 2", account_id: "acc-1", network: "TikTok", language: "es" },
       { content: "Example 3", account_id: "acc-1", network: "X", language: "de" },
     ];
+    const recordedFilters: Record<string, unknown> = {};
     const supabase: SupabaseClientLike = {
       from<T>(table: string): SupabaseTableBuilder<T> {
         assert.equal(table, "style_examples");
         const builder = {
           select() { return builder; },
-          eq() { return builder; },
+          eq(column: string, value: unknown) {
+            recordedFilters[column] = value;
+            return builder;
+          },
           order() { return builder; },
           async limit() {
             return { data: fakeRows, error: null };
@@ -255,9 +259,11 @@ describe("draft-repository", () => {
     const examples = await repo.listApprovedExamples("owner-1", ["acc-1"], {
       segments: [{ accountId: "acc-1", network: "X", language: "es" }],
       language: "es",
+      contentKind: "substack",
     });
     assert.equal(examples.length, 1);
     assert.deepEqual(examples[0], { text: "Example 1", accountId: "acc-1", network: "X", language: "es" });
+    assert.equal(recordedFilters.content_kind, "substack");
 
     const empty = await repo.listApprovedExamples("owner-1", []);
     assert.deepEqual(empty, []);

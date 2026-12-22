@@ -29,7 +29,7 @@ import { dispatchApprovedPostsWithSupabase } from "@/lib/approved-dispatch";
 import { toAttemptLogRow, type LumaDraftRepository, type ImportedLumaEvent, type LLMLogRow } from "@/lib/luma-drafts";
 import { buildRegeneratedPostUpdate, regeneratePostContent } from "@/lib/post-regeneration";
 import { fetchNetworkPrompts, validateNetworkPrompt, type NetworkPrompts } from "@/lib/network-prompts";
-import { fetchApprovedStyleExamples } from "@/lib/style-examples";
+import { fetchApprovedStyleExamples, resolveStyleExampleContentKind } from "@/lib/style-examples";
 import type { LLMAttemptHandler } from "@/lib/llm-provider";
 
 export type { BufferAccountDirectory, BufferDestination } from "@/lib/buffer-directory";
@@ -725,6 +725,7 @@ export async function regeneratePostAction(postId: string): Promise<ActionResult
           network: post.network as SocialNetwork,
           language: post.language as PostLanguage,
         }],
+        contentKind: resolveStyleExampleContentKind(event.event_url),
         limitPerSegment: 3,
       }),
       fetchNetworkPrompts(supabase, ownerId, [account.id]),

@@ -325,11 +325,18 @@ export function computeGroqModelCostScore(model: GroqModelEntry): number {
   return KNOWN_GROQ_MODEL_COSTS[model.id] ?? Number.POSITIVE_INFINITY;
 }
 
-/** Filters eligible Groq chat models and ranks up to three candidates by lowest token cost. */
+/** Identifies small (~8B/9B) chat models that should rank behind larger models during auto-discovery. */
+export function isSmallGroqModelId(id: string): boolean {
+  return /(?:^|[-/])[1-9]b(?:[-/]|$)/iu.test(id);
+}
+
+/** Filters eligible Groq chat models and ranks up to three candidates, preferring larger models before small ones by lowest token cost. */
 export function selectGroqCandidateModels(models: GroqModelEntry[]): GroqModelEntry[] {
   return models
     .filter(isEligibleGroqChatModel)
     .sort((a, b) => {
+      const tierDiff = Number(isSmallGroqModelId(a.id)) - Number(isSmallGroqModelId(b.id));
+      if (tierDiff !== 0) return tierDiff;
       const costDiff = computeGroqModelCostScore(a) - computeGroqModelCostScore(b);
       return costDiff || a.id.localeCompare(b.id);
     })
