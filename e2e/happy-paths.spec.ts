@@ -658,15 +658,19 @@ test("views planned publications list, edits/reschedules and deletes a post, and
 
   // Verify pagination, event cards on each page, and empty-event generation CTA
   await page.evaluate(() => {
-    const events = Array.from({ length: 7 }, (_, i) => ({
-      id: `mock-event-${i + 1}`,
-      title: `Event Number ${i + 1}`,
-      date: `2026-12-${String(10 + i).padStart(2, "0")}`,
-      time: "10:00",
-      place: "Barcelona",
-      description: `Description for event ${i + 1}`,
-      source: "Manual",
-    }));
+    const base = new Date();
+    const events = Array.from({ length: 7 }, (_, i) => {
+      const future = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate() + 20 + i));
+      return {
+        id: `mock-event-${i + 1}`,
+        title: `Event Number ${i + 1}`,
+        date: future.toISOString().slice(0, 10),
+        time: "10:00",
+        place: "Barcelona",
+        description: `Description for event ${i + 1}`,
+        source: "Manual",
+      };
+    });
     const state = JSON.parse(localStorage.getItem("findly-state-v1") ?? "{}");
     state.events = events;
     state.posts = [];
