@@ -3,7 +3,7 @@ import { generateEventDrafts, type ExistingReminder, type GenerationAccount } fr
 import { formatMadridDateTime, madridDateTimeToIso } from "./madrid-time";
 import { validatePost, NETWORKS, type SocialNetwork } from "./social-validation";
 import type { PostLanguage } from "./language";
-import { buildStyleExampleSegments, type StyleExampleQueryContext } from "./style-examples";
+import { buildStyleExampleSegments, resolveStyleExampleContentKind, type StyleExampleQueryContext } from "./style-examples";
 import { isSubstackUrl, unpackLocationAndImage } from "./substack";
 import { fetchNextChannelSlotsForAccount } from "./buffer-sync";
 import { bufferCredentialForAccount } from "./buffer-account-credentials";
@@ -172,6 +172,7 @@ export async function generateLumaEventDrafts(
     repository.listApprovedExamples(event.owner_id, accountIds, {
       language: event.detected_language,
       segments,
+      contentKind: resolveStyleExampleContentKind(event.event_url),
     }),
   ]);
   const publishingMode = await repository.getPublishingMode?.(event.owner_id) ?? "review";

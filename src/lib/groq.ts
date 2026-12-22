@@ -21,6 +21,7 @@ export {
   buildMessages,
   isEligibleGroqChatModel,
   computeGroqModelCostScore,
+  isSmallGroqModelId,
   selectGroqCandidateModels,
   isReasoningModel,
   supportsLowReasoningEffort,

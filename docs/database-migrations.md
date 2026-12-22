@@ -34,3 +34,7 @@ Use migration files as the only way to change the hosted schema. Do not edit pro
 Apply `202612130002` and `202612130003` before deploying the new publishing and prompt readers. The first retains existing channel IDs, adds nullable identity and attempt details, and separates approved-worker claims from explicit retries. The second stores optional account/network instructions under owner RLS. No backfill is required. The previous application can run with these changes in place. Roll back application code first and keep the data.
 
 The transactional tests in `approved_dispatch.sql` and `account_network_prompts.sql` check dispatch ownership, attempt fencing, inherited defaults, supported networks and isolation between owners. They do not contact Buffer.
+
+## Style-example isolation rollout
+
+Apply `202612220001_style_examples_content_kind.sql` to add `content_kind` (`'event' | 'substack'`) to `public.style_examples`, backfill existing examples from their linked event URL, add a `BEFORE INSERT` trigger so future approvals classify automatically, and create `style_examples_content_kind_lookup_idx`. `supabase/tests/style_examples_content_kind.sql` verifies classification, constraint checks, and owner RLS isolation.

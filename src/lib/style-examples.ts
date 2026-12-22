@@ -1,6 +1,14 @@
 import type { PostLanguage } from "./language";
 import type { SocialNetwork } from "./social-validation";
 import type { ApprovedStyleExample } from "./groq";
+import { isSubstackUrl } from "./substack";
+
+export type StyleExampleContentKind = "event" | "substack";
+
+/** Classifies a post's parent URL into its style-example isolation bucket. */
+export function resolveStyleExampleContentKind(eventUrl?: string | null): StyleExampleContentKind {
+  return isSubstackUrl(eventUrl) ? "substack" : "event";
+}
 
 export const DEFAULT_STYLE_EXAMPLES_PER_SEGMENT = 3;
 export const SUPPORTED_NETWORKS: readonly SocialNetwork[] = ["LinkedIn", "X", "Bluesky"];
@@ -37,6 +45,7 @@ export type StyleExamplesQueryOptions = {
   segments?: readonly StyleExampleSegment[];
   languages?: readonly PostLanguage[];
   networks?: readonly SocialNetwork[];
+  contentKind?: StyleExampleContentKind;
   limitPerSegment?: number;
   errorMessage?: string;
 };
@@ -45,6 +54,7 @@ export type StyleExampleQueryContext = {
   language?: PostLanguage;
   networks?: readonly SocialNetwork[];
   segments?: readonly StyleExampleSegment[];
+  contentKind?: StyleExampleContentKind;
   limitPerSegment?: number;
 };
 
@@ -192,15 +202,22 @@ async function fetchSegmentExamples(
   ownerId: string,
   segment: StyleExampleSegment,
   limit: number,
+  contentKind?: StyleExampleContentKind,
   errorMessage?: string,
 ): Promise<ApprovedStyleExample[]> {
-  const { data, error } = await client
+  let query = client
     .from("style_examples")
     .select("content,account_id,network,language")
     .eq("owner_id", ownerId)
     .eq("account_id", segment.accountId)
     .eq("network", segment.network)
-    .eq("language", segment.language)
+    .eq("language", segment.language);
+
+  if (contentKind) {
+    query = query.eq("content_kind", contentKind);
+  }
+
+  const { data, error } = await query
     .order("created_at", { ascending: false })
     .limit(limit);
 
@@ -235,7 +252,7 @@ export async function fetchApprovedStyleExamples(
 
   const client = supabase as SupabaseStyleExamplesClient;
   const queries = segments.map((seg) =>
-    fetchSegmentExamples(client, options.ownerId, seg, limit, options.errorMessage),
+    fetchSegmentExamples(client, options.ownerId, seg, limit, options.contentKind, options.errorMessage),
   );
   const results = await Promise.all(queries);
   return results.flat();

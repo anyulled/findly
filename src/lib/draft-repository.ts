@@ -122,6 +122,7 @@ export function createSupabaseDraftRepository(
         accountIds,
         segments: context?.segments,
         languages: context?.language ? [context.language] : undefined,
+        contentKind: context?.contentKind,
       });
     },
 
