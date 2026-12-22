@@ -1,6 +1,6 @@
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { formatMadridDateTime } from "@/lib/madrid-time";
-import { fetchLumaFeed, syncLumaSources, type DraftGenerator, type SyncRepository } from "@/lib/luma-sync";
+import { syncSources, type DraftGenerator, type SyncRepository } from "@/lib/source-sync";
 import { isAuthorizedCronRequest } from "@/lib/cron-auth";
 import { generateSocialPostOrFallback } from "@/lib/groq";
 import { generateLumaEventDrafts, type LumaDraftRepository } from "@/lib/luma-drafts";
@@ -60,12 +60,19 @@ export async function POST(request: Request): Promise<Response> {
   };
 
   const repository: SyncRepository = {
-    async listEnabledLumaSources() {
+    async listEnabledSources() {
       const { data, error } = await supabase.from("sources").select("id,owner_id,name,feed_url")
         .eq("owner_id", ownerId).eq("enabled", true).is("archived_at", null);
       if (error) throw new Error("Unable to read configured sources");
       return (data ?? []).filter((source) => typeof source.feed_url === "string" && source.feed_url.length > 0)
         .map((source) => ({ id: source.id, ownerId: source.owner_id, name: source.name, feedUrl: source.feed_url! }));
+    },
+    async getLatestImportedAt(owner, sourceId) {
+      const { data, error } = await supabase.from("events").select("starts_at")
+        .eq("owner_id", owner).eq("source_id", sourceId)
+        .order("starts_at", { ascending: false }).limit(1).maybeSingle();
+      if (error) throw new Error("Unable to read latest imported source event");
+      return data?.starts_at ?? null;
     },
     async upsertEvents(events) {
       const eventColumns = "id,owner_id,source_id,external_id,title,starts_at,location,description,event_url,detected_language";
@@ -87,7 +94,7 @@ export async function POST(request: Request): Promise<Response> {
     const approvedRecovery = await dispatchApprovedPostsWithSupabase(supabase, ownerId, null, undefined, { budget: deliveryBudget });
     const generateDrafts: DraftGenerator = (_source, event) => generateLumaEventDrafts(event, draftRepository, generateSocialPostOrFallback);
     const todayInMadrid = formatMadridDateTime(new Date().toISOString()).date;
-    const result = await syncLumaSources(repository, fetchLumaFeed, generateDrafts, { minStartDate: todayInMadrid });
+    const result = await syncSources(repository, { generateDrafts, minStartDate: todayInMadrid });
     return Response.json({ ...result, approvedRecovery, automaticDelivery }, { status: hasDispatchFailures(approvedRecovery, automaticDelivery) ? 503 : 200 });
   } catch (error) {
     logger.error("Unhandled error during cron sync execution", { ownerId }, error);

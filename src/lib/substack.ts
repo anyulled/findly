@@ -1,5 +1,7 @@
 import { extractXmlTag, decodeHtmlEntities as decodeEntities, stripTagsAndClean } from "./html-utils";
 
+export const MAX_SUBSTACK_DESCRIPTION_LENGTH = 3_000;
+
 export type SubstackPostItem = {
   uid: string;
   title: string;
@@ -7,6 +9,7 @@ export type SubstackPostItem = {
   url: string;
   publishedAt: string;
   coverImage: string | null;
+  contentType?: "podcast" | "article";
 };
 
 export function isSubstackUrl(value: string | null | undefined): boolean {
@@ -45,11 +48,17 @@ export function unpackLocationAndImage(rawLocation: string): { place: string; im
 }
 
 function resolvePostDescription(record: Record<string, unknown>): string {
-  for (const key of ["description", "subtitle", "search_engine_description", "body_html"]) {
+  for (const key of ["body_html", "truncated_body_text", "description", "subtitle", "search_engine_description"]) {
     const cleaned = stripTagsAndClean(record[key]);
-    if (cleaned) return cleaned.slice(0, 600);
+    if (cleaned) return cleaned.slice(0, MAX_SUBSTACK_DESCRIPTION_LENGTH);
   }
   return "";
+}
+
+function resolveJsonContentType(record: Record<string, unknown>): "podcast" | "article" {
+  if (record.type === "podcast") return "podcast";
+  if (typeof record.podcast_url === "string" && record.podcast_url.trim().length > 0) return "podcast";
+  return "article";
 }
 
 function resolvePostImage(record: Record<string, unknown>): string | null {
@@ -92,6 +101,7 @@ function toSubstackItem(entry: unknown, origin: string): SubstackPostItem | null
     url,
     publishedAt: resolvePublishedAt(record.post_date),
     coverImage: resolvePostImage(record),
+    contentType: resolveJsonContentType(record),
   };
 }
 
@@ -119,6 +129,18 @@ function extractRssCoverImage(itemXml: string, channelImage: string | null): str
   return channelImage;
 }
 
+function resolveRssDescription(block: string): string {
+  const shortDesc = stripTagsAndClean(extractXmlTag(block, "description"));
+  const encodedDesc = stripTagsAndClean(extractXmlTag(block, "content:encoded"));
+  const best = encodedDesc.length > shortDesc.length ? encodedDesc : shortDesc;
+  return best.slice(0, MAX_SUBSTACK_DESCRIPTION_LENGTH);
+}
+
+function resolveRssContentType(block: string): "podcast" | "article" {
+  const hasAudio = /<enclosure\b[^>]*type\s*=\s*["']audio\//iu.test(block) || /<itunes:duration\b/iu.test(block);
+  return hasAudio ? "podcast" : "article";
+}
+
 export function parseSubstackRssFeed(rawXml: string, baseUrl: string): SubstackPostItem[] {
   const origin = new URL(baseUrl).origin;
   const channelImgBlock = /<image>([\s\S]*?)<\/image>/iu.exec(rawXml)?.[1] ?? "";
@@ -129,13 +151,20 @@ export function parseSubstackRssFeed(rawXml: string, baseUrl: string): SubstackP
     const block = match[1];
     const title = stripTagsAndClean(extractXmlTag(block, "title"));
     if (!title) continue;
-    const rawDesc = extractXmlTag(block, "description") || extractXmlTag(block, "content:encoded");
-    const description = stripTagsAndClean(rawDesc).slice(0, 600);
+    const description = resolveRssDescription(block);
     const link = decodeEntities(extractXmlTag(block, "link")) || origin;
     const guid = decodeEntities(extractXmlTag(block, "guid")) || link;
     const pubDate = resolvePublishedAt(extractXmlTag(block, "pubDate"));
     const coverImage = extractRssCoverImage(block, fallbackImage);
-    items.push({ uid: guid, title, description, url: link, publishedAt: pubDate, coverImage });
+    items.push({
+      uid: guid,
+      title,
+      description,
+      url: link,
+      publishedAt: pubDate,
+      coverImage,
+      contentType: resolveRssContentType(block),
+    });
   }
   return items;
 }
@@ -150,4 +179,8 @@ export function parseSubstackFeed(content: string, feedUrl: string): SubstackPos
 
 export function sortSubstackPostsReverseChronological(posts: readonly SubstackPostItem[]): SubstackPostItem[] {
   return [...posts].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
+}
+
+export function isLikelySubstackPodcast(details: { title?: string; description?: string; url?: string }): boolean {
+  return /\b(?:podcast|episodio|episode)\b|🎧/iu.test(`${details.title ?? ""} ${details.description ?? ""}`);
 }

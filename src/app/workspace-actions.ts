@@ -22,7 +22,8 @@ import { isSubstackUrl, packLocationAndImage, unpackLocationAndImage } from "@/l
 import { fetchOpenGraphImage } from "@/lib/opengraph";
 import { runAction, runVoidAction, UserFacingError, type ActionResult, type ActionVoidResult } from "@/lib/action-result";
 import { logger } from "@/lib/logger";
-import { fetchLumaFeed, extractSourceEvents, filterUpcomingEvents, type PersistableEvent } from "@/lib/luma-sync";
+import { resolveSourceSyncStrategy, type PersistableEvent } from "@/lib/source-sync";
+import { fetchSubstackFeed } from "@/lib/substack-sync";
 import { parseSubstackFeed, sortSubstackPostsReverseChronological } from "@/lib/substack";
 import { dispatchApprovedPostsWithSupabase } from "@/lib/approved-dispatch";
 import { toAttemptLogRow, type LumaDraftRepository, type ImportedLumaEvent, type LLMLogRow } from "@/lib/luma-drafts";
@@ -1121,13 +1122,13 @@ export async function previewUpcomingSourceEvents(): Promise<PreviewUpcomingResu
 
     for (const source of sources) {
       if (!source.feed_url) continue;
+      const syncSource = { id: source.id, ownerId: source.owner_id, name: source.name, feedUrl: source.feed_url };
+      const strategy = resolveSourceSyncStrategy(syncSource);
+      if (!strategy.isEventSource) continue;
       try {
-        const raw = await fetchLumaFeed(source.feed_url);
-        const { rows } = extractSourceEvents(
-          { id: source.id, ownerId: source.owner_id, name: source.name, feedUrl: source.feed_url },
-          raw,
-        );
-        const upcoming = filterUpcomingEvents(rows, todayInMadrid);
+        const raw = await strategy.fetchFeed(syncSource);
+        const { rows } = strategy.parseRows(syncSource, raw);
+        const upcoming = strategy.selectCandidates(rows, { minStartDate: todayInMadrid });
         if (upcoming.length === 0) continue;
 
         const { data: existingEvents } = await supabase
@@ -1266,7 +1267,7 @@ export async function fetchSubstackPostsForSource(sourceId: string): Promise<Fet
       throw new UserFacingError("Fuente de Substack no encontrada.");
     }
 
-    const raw = await fetchLumaFeed(source.feed_url);
+    const raw = await fetchSubstackFeed(source.feed_url);
     const parsed = parseSubstackFeed(raw, source.feed_url);
     const sorted = sortSubstackPostsReverseChronological(parsed);
 
@@ -1311,7 +1312,7 @@ export async function generateDraftsForSubstackArticle(sourceId: string, postUid
       throw new UserFacingError("Fuente no encontrada.");
     }
 
-    const raw = await fetchLumaFeed(source.feed_url);
+    const raw = await fetchSubstackFeed(source.feed_url);
     const posts = parseSubstackFeed(raw, source.feed_url);
     const post = posts.find((p) => p.uid === postUid);
     if (!post) throw new UserFacingError("No se encontró la publicación en el feed de Substack.");
