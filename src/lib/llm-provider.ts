@@ -1,7 +1,7 @@
 import { logger } from "./logger";
 import { validatePost, type SocialNetwork } from "./social-validation";
 import type { PostLanguage } from "./language";
-import { isSubstackUrl } from "./substack";
+import { isLikelySubstackPodcast, isSubstackUrl } from "./substack";
 import { buildSystemPrompt, isPersonalAccount, REMINDER_LABELS } from "./post-generation-prompt";
 
 export { isPersonalAccount } from "./post-generation-prompt";
@@ -108,14 +108,28 @@ export class PostGenerationError extends Error {
   }
 }
 
+function resolveMessagePerspective(isPersonal: boolean, isSubstack: boolean, isPodcast: boolean): string {
+  if (!isSubstack) return isPersonal ? "personal_speaker" : "association_organizer";
+  if (isPodcast) return isPersonal ? "personal_podcast_host" : "publication_podcast_team";
+  return isPersonal ? "personal_author" : "publication_author";
+}
+
 export function buildMessages(input: PostGenerationInput) {
   const isSubstack = isSubstackUrl(input.event.url);
+  const isPodcast = isSubstack && isLikelySubstackPodcast(input.event);
   const isPersonal = isPersonalAccount(input);
   const system = buildSystemPrompt(input);
   const user = JSON.stringify({
-    perspective: isPersonal ? "personal_speaker" : "association_organizer",
+    perspective: resolveMessagePerspective(isPersonal, isSubstack, isPodcast),
     ...(isSubstack
-      ? { publication: { title: input.event.title, description: input.event.description, url: input.event.url } }
+      ? {
+          publication: {
+            title: input.event.title,
+            description: input.event.description,
+            url: input.event.url,
+            contentType: isPodcast ? "podcast" : "article",
+          },
+        }
       : {
           reminderLeadDays: input.reminderDays,
           timing: input.reminderDays === 1 ? "tomorrow" : input.reminderDays === 7 ? "in 1 week" : "in 2 weeks",

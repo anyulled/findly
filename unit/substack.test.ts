@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  isLikelySubstackPodcast,
   isSubstackUrl,
   normalizeSubstackPostsApiUrl,
   packLocationAndImage,
@@ -84,6 +85,7 @@ describe("substack utilities", () => {
       url: "https://etsideusnondaretur.substack.com/p/la-eternidad",
       publishedAt: "2026-03-28T09:15:10.742Z",
       coverImage: "https://substackcdn.com/image/fetch/cover1.jpg",
+      contentType: "article",
     });
     assert.equal(items[1]?.url, "https://etsideusnondaretur.substack.com/p/segundo-articulo");
     assert.equal(items[1]?.description, "Subtítulo con HTML");
@@ -147,5 +149,50 @@ describe("substack utilities", () => {
     ];
     const sorted = sortSubstackPostsReverseChronological(posts);
     assert.deepEqual(sorted.map((p) => p.uid), ["2", "3", "1"]);
+  });
+
+  it("prefers full body_html over short description, preserves up to 3000 chars, and detects podcasts", () => {
+    const longNotes = "Unamuno, Heidegger, Sartre y Lévinas exploran la finitud humana. ".repeat(35).trim();
+    const raw = JSON.stringify({
+      posts: [
+        {
+          id: 230265356,
+          type: "podcast",
+          title: "«¡No quiero morirme!»",
+          description: "Son las tres de la madrugada.",
+          body_html: `<p>${longNotes}</p><p>🎧 Escucha el episodio.</p>`,
+          podcast_url: "https://anchor.fm/s/123/play.m4a",
+          canonical_url: "https://etsideusnondaretur.substack.com/p/unamuno",
+          post_date: "2026-12-21T08:00:00.000Z",
+        },
+        {
+          id: 230265357,
+          title: "Muy largo",
+          body_html: `<p>${"x".repeat(3500)}</p>`,
+        },
+      ],
+    });
+    const items = parseSubstackPostsJson(raw, "https://etsideusnondaretur.substack.com/api/v1/posts");
+    assert.equal(items[0]?.contentType, "podcast");
+    assert.ok((items[0]?.description.length ?? 0) > 1500);
+    assert.match(items[0]?.description ?? "", /Unamuno, Heidegger, Sartre/);
+    assert.equal(items[1]?.contentType, "article");
+    assert.equal(items[1]?.description.length, 3000);
+
+    const rss = `<?xml version="1.0" encoding="UTF-8"?>
+      <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+        <channel><item>
+          <title>Episodio en RSS</title>
+          <description>Resumen corto.</description>
+          <content:encoded><![CDATA[<p>Notas completas del episodio con detalles sobre Heidegger y Sartre.</p>]]></content:encoded>
+          <enclosure url="https://cdn.example.com/audio.mp3" length="123" type="audio/mpeg"/>
+        </item></channel>
+      </rss>`;
+    const rssItems = parseSubstackRssFeed(rss, "https://etsideusnondaretur.substack.com/feed");
+    assert.equal(rssItems[0]?.contentType, "podcast");
+    assert.match(rssItems[0]?.description ?? "", /Notas completas del episodio/);
+
+    assert.equal(isLikelySubstackPodcast({ title: "Charla", description: "🎧 Escucha el episodio completo" }), true);
+    assert.equal(isLikelySubstackPodcast({ title: "Ensayo escrito", description: "Reflexión semanal." }), false);
   });
 });

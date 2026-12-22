@@ -416,6 +416,63 @@ describe("LLMFallbackChain", () => {
     assert.match(assocSystem, /dentro de una semana/);
   });
 
+  it("buildMessages uses podcast and publication prompts instead of event-speaker instructions for Substack", () => {
+    const substackPodcastInput: PostGenerationInput = {
+      ...mockInput,
+      accountName: "Personal",
+      accountKind: "Cuenta personal",
+      network: "X",
+      language: "es",
+      event: {
+        title: "«¡No quiero morirme!»: El grito trágico de Unamuno",
+        date: "2026-12-21",
+        time: "09:00",
+        place: "",
+        description: "Recorremos Heidegger, Sartre, Lévinas y Becker sobre el miedo a desaparecer. 🎧 Escucha el episodio completo.",
+        url: "https://etsideusnondaretur.substack.com/p/no-quiero-morirme",
+      },
+    };
+    const [podcastSystem, podcastUser] = buildMessages(substackPodcastInput);
+    assert.match(podcastSystem.content, /podcast host\/creator/);
+    assert.match(podcastSystem.content, /Substack podcast episode, not a live event/);
+    assert.match(podcastSystem.content, /summarize the core ideas or questions from the supplied episode description/i);
+    assert.doesNotMatch(podcastSystem.content, /speaker participating in this event/);
+    assert.doesNotMatch(podcastSystem.content, /Europe\/Madrid/);
+    const podcastPayload = JSON.parse(podcastUser.content.split("\n")[1]);
+    assert.equal(podcastPayload.perspective, "personal_podcast_host");
+    assert.equal(podcastPayload.publication.contentType, "podcast");
+
+    const assocPodcastInput: PostGenerationInput = {
+      ...substackPodcastInput,
+      accountName: "Comunidad",
+      accountKind: "Asociación",
+    };
+    const [assocPodcastSystem, assocPodcastUser] = buildMessages(assocPodcastInput);
+    assert.match(assocPodcastSystem.content, /editorial\/community team sharing a new Substack podcast episode/);
+    assert.equal(JSON.parse(assocPodcastUser.content.split("\n")[1]).perspective, "publication_podcast_team");
+
+    const substackArticleInput: PostGenerationInput = {
+      ...substackPodcastInput,
+      event: {
+        ...substackPodcastInput.event,
+        title: "La eternidad está en el presente",
+        description: "Reflexión filosófica sobre el tiempo continuo y la atención.",
+      },
+    };
+    const [articleSystem, articleUser] = buildMessages(substackArticleInput);
+    assert.match(articleSystem.content, /author sharing your new Substack publication/);
+    assert.match(articleSystem.content, /Substack publication or article, not a live event/);
+    assert.equal(JSON.parse(articleUser.content.split("\n")[1]).perspective, "personal_author");
+    assert.equal(JSON.parse(articleUser.content.split("\n")[1]).publication.contentType, "article");
+
+    const assocArticleSystem = buildMessages({
+      ...substackArticleInput,
+      accountName: "Comunidad",
+      accountKind: "Asociación",
+    })[0].content;
+    assert.match(assocArticleSystem, /editorial\/community team sharing a new Substack publication/);
+  });
+
   it("buildFallbackDraftText includes formatted date, time, and personal/association perspective", () => {
     const personalFallback = buildFallbackDraftText({
       ...mockInput,
