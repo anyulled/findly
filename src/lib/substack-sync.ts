@@ -27,19 +27,25 @@ export async function fetchSubstackFeed(url: string): Promise<string> {
 export function parseSubstackSourceRows(source: SyncSource, rawContent: string): ParsedSourceRows {
   const items = sortSubstackPostsReverseChronological(parseSubstackFeed(rawContent, source.feedUrl))
     .slice(0, MAX_SUBSTACK_SYNC_ITEMS);
-  const rows = items.map((item): PersistableEvent => ({
-    owner_id: source.ownerId,
-    source_id: source.id,
-    external_id: item.uid,
-    title: item.title,
-    starts_at: item.publishedAt,
-    timezone: "Europe/Madrid",
-    location: packLocationAndImage("", item.coverImage),
-    description: item.description,
-    event_url: item.url,
-    detected_language: detectTitleLanguage(item.title),
-  }));
-  return { rows, skippedEvents: 0 };
+  const contentTypesByExternalId: Record<string, "podcast" | "article"> = {};
+  const rows = items.map((item): PersistableEvent => {
+    if (item.contentType) {
+      contentTypesByExternalId[item.uid] = item.contentType;
+    }
+    return {
+      owner_id: source.ownerId,
+      source_id: source.id,
+      external_id: item.uid,
+      title: item.title,
+      starts_at: item.publishedAt,
+      timezone: "Europe/Madrid",
+      location: packLocationAndImage("", item.coverImage),
+      description: item.description,
+      event_url: item.url,
+      detected_language: detectTitleLanguage(item.title),
+    };
+  });
+  return { rows, skippedEvents: 0, contentTypesByExternalId };
 }
 
 /**

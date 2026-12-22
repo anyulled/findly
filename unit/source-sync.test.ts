@@ -202,6 +202,7 @@ describe("source-sync template method orchestrator", () => {
       },
     ]);
 
+    const receivedContentTypes: Array<string | undefined> = [];
     const result = await syncSources(repository, {
       minStartDate: "2026-12-22",
       fetchFeed: async (url) => {
@@ -209,15 +210,86 @@ describe("source-sync template method orchestrator", () => {
         if (url.includes("meetup")) return meetupJson;
         return fixture;
       },
-      generateDrafts: async () => 2,
+      generateDrafts: async (_source, event) => {
+        receivedContentTypes.push(event.contentType);
+        return 2;
+      },
     });
 
     assert.equal(result.sources, 3);
     assert.equal(result.feedsSucceeded, 3);
     assert.equal(result.eventsInserted, 1);
     assert.equal(result.draftsCreated, 2);
+    assert.deepEqual(receivedContentTypes, ["podcast"]);
     assert.equal(inserted[0]?.source_id, "sub-1");
     assert.equal(inserted[0]?.external_id, "230265356");
     assert.equal(inserted[0]?.description, "Desarrollo completo sobre Unamuno, Heidegger y Sartre.");
+  });
+
+  it("recovers previously imported Substack events missing drafts and isolates recovery read errors", async () => {
+    const retriedEvents: ImportedLumaEvent[] = [];
+    const missingPostA: ImportedLumaEvent = {
+      id: "event-a",
+      owner_id: "owner-1",
+      source_id: "sub-ok",
+      external_id: "100",
+      title: "Finitud",
+      starts_at: "2026-12-20T08:00:00.000Z",
+      location: "",
+      description: "Ideas de Unamuno.",
+      event_url: "https://etsideusnondaretur.substack.com/p/finitud",
+      detected_language: "es",
+    };
+
+    const repository: SyncRepository = {
+      async listEnabledSources() {
+        return [
+          { id: "sub-ok", ownerId: "owner-1", name: "SubOK", feedUrl: "https://etsideusnondaretur.substack.com/feed" },
+          { id: "sub-err", ownerId: "owner-1", name: "SubErr", feedUrl: "https://err.substack.com/feed" },
+        ];
+      },
+      async getLatestImportedAt() {
+        return "2026-12-21T08:00:00.000Z";
+      },
+      async listEventsWithoutDrafts(_ownerId, sourceId) {
+        if (sourceId === "sub-err") throw new Error("missing-drafts lookup failed");
+        return [missingPostA];
+      },
+      async upsertEvents(events) {
+        const available = events.map((event) => ({ ...event, id: `event-${event.external_id}` }));
+        return { inserted: available, available };
+      },
+    };
+
+    const feedPayload = JSON.stringify([
+      {
+        id: 101,
+        type: "podcast",
+        title: "Más nuevo",
+        body_html: "<p>Ya tiene borradores.</p>",
+        post_date: "2026-12-21T08:00:00.000Z",
+      },
+      {
+        id: 100,
+        type: "podcast",
+        title: "Finitud",
+        body_html: "<p>Ideas de Unamuno.</p>",
+        post_date: "2026-12-20T08:00:00.000Z",
+      },
+    ]);
+
+    const result = await syncSources(repository, {
+      minStartDate: "2026-12-22",
+      fetchFeed: async () => feedPayload,
+      generateDrafts: async (_source, event) => {
+        retriedEvents.push(event);
+        return 1;
+      },
+    });
+
+    assert.equal(result.eventsInserted, 1);
+    assert.equal(result.draftsCreated, 2);
+    assert.equal(retriedEvents.some((event) => event.id === "event-a" && event.contentType === "podcast"), true);
+    assert.deepEqual(result.issues, [{ sourceId: "sub-err", code: "database_error" }]);
   });
 });

@@ -1337,7 +1337,7 @@ export async function generateDraftsForSubstackArticle(sourceId: string, postUid
 
     const draftRepository = createAutomaticDraftRepository(supabase, ownerId);
     const draftsCreated = await generateLumaEventDrafts(
-      upserted,
+      { ...upserted, contentType: post.contentType },
       draftRepository,
       generateSocialPostOrFallback,
     );

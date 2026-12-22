@@ -59,6 +59,7 @@ export async function POST(request: Request): Promise<Response> {
     },
   };
 
+  const eventColumns = "id,owner_id,source_id,external_id,title,starts_at,location,description,event_url,detected_language";
   const repository: SyncRepository = {
     async listEnabledSources() {
       const { data, error } = await supabase.from("sources").select("id,owner_id,name,feed_url")
@@ -74,8 +75,19 @@ export async function POST(request: Request): Promise<Response> {
       if (error) throw new Error("Unable to read latest imported source event");
       return data?.starts_at ?? null;
     },
+    async listEventsWithoutDrafts(owner, sourceId) {
+      const { data: recentEvents, error: eventsError } = await supabase.from("events").select(eventColumns)
+        .eq("owner_id", owner).eq("source_id", sourceId)
+        .order("starts_at", { ascending: false }).limit(5);
+      if (eventsError) throw new Error("Unable to read imported source events");
+      if (!recentEvents?.length) return [];
+      const { data: existingPosts, error: postsError } = await supabase.from("posts").select("event_id")
+        .eq("owner_id", owner).in("event_id", recentEvents.map((event) => event.id));
+      if (postsError) throw new Error("Unable to check existing drafts for imported events");
+      const draftedIds = new Set((existingPosts ?? []).map((post) => post.event_id));
+      return recentEvents.filter((event) => !draftedIds.has(event.id));
+    },
     async upsertEvents(events) {
-      const eventColumns = "id,owner_id,source_id,external_id,title,starts_at,location,description,event_url,detected_language";
       const { data: inserted, error: insertError } = await supabase.from("events").upsert(events, {
         onConflict: "owner_id,source_id,external_id", ignoreDuplicates: true,
       }).select(eventColumns);

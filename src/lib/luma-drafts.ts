@@ -22,6 +22,7 @@ export type ImportedLumaEvent = {
   description: string;
   event_url: string | null;
   detected_language: PostLanguage;
+  contentType?: "podcast" | "article";
 };
 
 export type LLMLogRow = {
@@ -192,6 +193,7 @@ export async function generateLumaEventDrafts(
       description: event.description,
       url: event.event_url ?? undefined,
       language: event.detected_language,
+      contentType: event.contentType,
     },
     accounts: accounts.map((account) => ({
       ...account,
