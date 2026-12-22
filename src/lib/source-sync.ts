@@ -24,6 +24,7 @@ export type PersistableEvent = {
 export type ParsedSourceRows = {
   rows: PersistableEvent[];
   skippedEvents: number;
+  contentTypesByExternalId?: Record<string, "podcast" | "article">;
 };
 
 export type SyncCandidateContext = {
@@ -61,6 +62,7 @@ export type SyncRepository = {
   listEnabledSources(): Promise<SyncSource[]>;
   upsertEvents(events: PersistableEvent[]): Promise<{ inserted: ImportedLumaEvent[]; available: ImportedLumaEvent[] }>;
   getLatestImportedAt?(ownerId: string, sourceId: string): Promise<string | null>;
+  listEventsWithoutDrafts?(ownerId: string, sourceId: string): Promise<ImportedLumaEvent[]>;
 };
 
 export interface SourceSyncStrategy {
@@ -132,6 +134,48 @@ async function loadLatestImportedAt(
   }
 }
 
+async function loadEventsWithoutDrafts(
+  source: SyncSource,
+  strategy: SourceSyncStrategy,
+  repository: SyncRepository,
+  result: SyncResult,
+): Promise<{ ok: true; events: ImportedLumaEvent[] } | { ok: false }> {
+  if (strategy.isEventSource || !repository.listEventsWithoutDrafts) {
+    return { ok: true, events: [] };
+  }
+  try {
+    const events = await repository.listEventsWithoutDrafts(source.ownerId, source.id);
+    return { ok: true, events };
+  } catch (error) {
+    logger.error("Failed to load source events missing drafts", { sourceId: source.id }, error);
+    result.issues.push({ sourceId: source.id, code: "database_error" });
+    return { ok: false };
+  }
+}
+
+function mergeDraftRecoveryEvents(
+  persisted: { inserted: ImportedLumaEvent[]; available: ImportedLumaEvent[] },
+  missingDraftEvents: readonly ImportedLumaEvent[],
+): { inserted: ImportedLumaEvent[]; available: ImportedLumaEvent[] } {
+  const seenIds = new Set(persisted.available.map((event) => event.id));
+  const missing = missingDraftEvents.filter((event) => !seenIds.has(event.id));
+  return {
+    inserted: persisted.inserted,
+    available: [...persisted.available, ...missing],
+  };
+}
+
+function attachParsedContentTypes(
+  events: ImportedLumaEvent[],
+  contentTypesByExternalId?: Record<string, "podcast" | "article">,
+): ImportedLumaEvent[] {
+  if (!contentTypesByExternalId) return events;
+  return events.map((event) => {
+    const contentType = event.external_id ? contentTypesByExternalId[event.external_id] : undefined;
+    return contentType ? { ...event, contentType } : event;
+  });
+}
+
 async function persistSourceCandidates(
   source: SyncSource,
   rows: PersistableEvent[],
@@ -185,16 +229,31 @@ async function syncSingleSource(
   const latest = await loadLatestImportedAt(source, strategy, repository, result);
   if (!latest.ok) return;
 
+  const missing = await loadEventsWithoutDrafts(source, strategy, repository, result);
+  if (!missing.ok) return;
+
   const rows = strategy.selectCandidates(parsed.rows, {
     minStartDate: options?.minStartDate,
     latestImportedAt: latest.value,
   });
-  if (!rows.length) return;
 
-  const persisted = await persistSourceCandidates(source, rows, repository, result);
+  const persisted = rows.length
+    ? await persistSourceCandidates(source, rows, repository, result)
+    : { inserted: [], available: [] };
   if (!persisted) return;
 
-  await generateDraftsForPersistedEvents(source, persisted, options?.generateDrafts, result);
+  const merged = mergeDraftRecoveryEvents(persisted, missing.events);
+  if (!merged.available.length) return;
+
+  await generateDraftsForPersistedEvents(
+    source,
+    {
+      inserted: merged.inserted,
+      available: attachParsedContentTypes(merged.available, parsed.contentTypesByExternalId),
+    },
+    options?.generateDrafts,
+    result,
+  );
 }
 
 /** Orchestrates synchronization across all enabled sources using provider strategies. */

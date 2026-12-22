@@ -471,6 +471,31 @@ describe("LLMFallbackChain", () => {
       accountKind: "Asociación",
     })[0].content;
     assert.match(assocArticleSystem, /editorial\/community team sharing a new Substack publication/);
+
+    // Explicit contentType takes precedence over keyword heuristics.
+    const explicitPodcastMessages = buildMessages({
+      ...substackPodcastInput,
+      event: {
+        ...substackPodcastInput.event,
+        title: "Finitud",
+        description: "Ideas de Unamuno.",
+        contentType: "podcast",
+      },
+    });
+    assert.match(explicitPodcastMessages[0].content, /Substack podcast episode, not a live event/);
+    assert.equal(JSON.parse(explicitPodcastMessages[1].content.split("\n")[1]).publication.contentType, "podcast");
+
+    const explicitArticleMessages = buildMessages({
+      ...substackPodcastInput,
+      event: {
+        ...substackPodcastInput.event,
+        title: "Sobre este episode literario",
+        description: "Análisis escrito sin audio.",
+        contentType: "article",
+      },
+    });
+    assert.match(explicitArticleMessages[0].content, /Substack publication or article, not a live event/);
+    assert.equal(JSON.parse(explicitArticleMessages[1].content.split("\n")[1]).publication.contentType, "article");
   });
 
   it("buildFallbackDraftText includes formatted date, time, and personal/association perspective", () => {

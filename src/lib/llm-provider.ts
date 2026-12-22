@@ -1,7 +1,7 @@
 import { logger } from "./logger";
 import { validatePost, type SocialNetwork } from "./social-validation";
 import type { PostLanguage } from "./language";
-import { isLikelySubstackPodcast, isSubstackUrl } from "./substack";
+import { isSubstackPodcastEvent, isSubstackUrl } from "./substack";
 import { buildSystemPrompt, isPersonalAccount, REMINDER_LABELS } from "./post-generation-prompt";
 
 export { isPersonalAccount } from "./post-generation-prompt";
@@ -53,6 +53,7 @@ export type PostGenerationInput = {
     place: string;
     description: string;
     url?: string;
+    contentType?: "podcast" | "article";
   };
   reminderDays: 14 | 7 | 1;
   approvedExamples?: ApprovedStyleExample[];
@@ -116,7 +117,7 @@ function resolveMessagePerspective(isPersonal: boolean, isSubstack: boolean, isP
 
 export function buildMessages(input: PostGenerationInput) {
   const isSubstack = isSubstackUrl(input.event.url);
-  const isPodcast = isSubstack && isLikelySubstackPodcast(input.event);
+  const isPodcast = isSubstack && isSubstackPodcastEvent(input.event);
   const isPersonal = isPersonalAccount(input);
   const system = buildSystemPrompt(input);
   const user = JSON.stringify({

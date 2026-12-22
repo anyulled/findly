@@ -3,7 +3,7 @@ import type { PostLanguage } from "./language";
 import type { PostGenerationInput } from "./llm-provider";
 import { managedAccount } from "./managed-accounts";
 import { validatePost, type SocialNetwork } from "./social-validation";
-import { isLikelySubstackPodcast, isSubstackUrl } from "./substack";
+import { isSubstackPodcastEvent, isSubstackUrl } from "./substack";
 
 const LANGUAGE_NAMES: Record<PostLanguage, string> = {
   en: "English",
@@ -68,7 +68,7 @@ function getLinkedInHostInstruction(network: SocialNetwork, isSubstack: boolean,
 export function buildSystemPrompt(input: PostGenerationInput): string {
   const limit = validatePost(input.network, "").limit;
   const isSubstack = isSubstackUrl(input.event.url);
-  const isPodcast = isSubstack && isLikelySubstackPodcast(input.event);
+  const isPodcast = isSubstack && isSubstackPodcastEvent(input.event);
   const isPersonal = isPersonalAccount(input);
   const linkedinHost = getLinkedInHostInstruction(input.network, isSubstack, input.event.place);
 

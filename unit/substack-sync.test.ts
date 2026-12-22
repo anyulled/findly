@@ -68,12 +68,13 @@ describe("substack-sync strategy", () => {
     }
   });
 
-  it("parses Substack rows in reverse chronological order and packs cover image", () => {
+  it("parses Substack rows in reverse chronological order, tracks contentType, and packs cover image", () => {
     const parsed = parseSubstackSourceRows(source, samplePosts);
     assert.equal(parsed.skippedEvents, 0);
     assert.deepEqual(parsed.rows.map((r) => r.external_id), ["3", "2", "1"]);
     assert.equal(parsed.rows[0]?.location, "https://substackcdn.com/image/cover3.jpg");
     assert.equal(parsed.rows[0]?.description, "Tercer episodio de hoy");
+    assert.deepEqual(parsed.contentTypesByExternalId, { "3": "article", "2": "article", "1": "article" });
   });
 
   it("selects newly published and same-day posts using high-water mark instead of future date filter", () => {

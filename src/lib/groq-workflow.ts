@@ -29,6 +29,7 @@ export type GenerationEvent = {
   description: string;
   url?: string;
   language?: PostLanguage;
+  contentType?: "podcast" | "article";
 };
 
 export type GeneratedReviewDraft = {
@@ -160,6 +161,7 @@ export async function generateEventDrafts({
         place: event.place,
         description: event.description,
         url: event.url,
+        contentType: event.contentType,
       },
       reminderDays: leadDays,
       approvedExamples: matchingExamples,

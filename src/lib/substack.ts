@@ -184,3 +184,13 @@ export function sortSubstackPostsReverseChronological(posts: readonly SubstackPo
 export function isLikelySubstackPodcast(details: { title?: string; description?: string; url?: string }): boolean {
   return /\b(?:podcast|episodio|episode)\b|🎧/iu.test(`${details.title ?? ""} ${details.description ?? ""}`);
 }
+
+export function isSubstackPodcastEvent(event: {
+  contentType?: "podcast" | "article";
+  title?: string;
+  description?: string;
+  url?: string;
+}): boolean {
+  if (event.contentType) return event.contentType === "podcast";
+  return isLikelySubstackPodcast(event);
+}

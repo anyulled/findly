@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   isLikelySubstackPodcast,
+  isSubstackPodcastEvent,
   isSubstackUrl,
   normalizeSubstackPostsApiUrl,
   packLocationAndImage,
@@ -194,5 +195,8 @@ describe("substack utilities", () => {
 
     assert.equal(isLikelySubstackPodcast({ title: "Charla", description: "🎧 Escucha el episodio completo" }), true);
     assert.equal(isLikelySubstackPodcast({ title: "Ensayo escrito", description: "Reflexión semanal." }), false);
+    assert.equal(isSubstackPodcastEvent({ contentType: "podcast", title: "Finitud", description: "Ideas de Unamuno." }), true);
+    assert.equal(isSubstackPodcastEvent({ contentType: "article", title: "Reflexión", description: "Primer episode de la serie." }), false);
+    assert.equal(isSubstackPodcastEvent({ title: "Charla", description: "🎧 Escucha el episodio completo" }), true);
   });
 });
